@@ -134,7 +134,8 @@ export const VALIDATORS = {
   createGame: (p) => ({
     playerName: name(p.playerName),
     isExtended: optionalBool(p.isExtended, 'isExtended', false),
-    enableSpecialBuild: optionalBool(p.enableSpecialBuild, 'enableSpecialBuild', true),
+    // Off until the client has Special Building controls (F02/F29); see CreateExpeditionForm.
+    enableSpecialBuild: optionalBool(p.enableSpecialBuild, 'enableSpecialBuild', false),
   }),
   joinGame: (p) => ({
     playerName: name(p.playerName),

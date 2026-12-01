@@ -78,6 +78,7 @@ check('both sockets open', true);
 const created = await A.call('createGame', { playerName: 'Alice' }).catch((e) => bail(`createGame: ${e.message}`));
 check('createGame returns playerId + waiting game', !!created.playerId && created.gameState?.phase === 'waiting');
 check('createGame echoes room code', created.gameCode === URL_.split('/').pop(), created.gameCode);
+check('Special Building off by default (F02/F29)', created.gameState?.enableSpecialBuild === false);
 
 const dupe = await rejects(A.call('createGame', { playerName: 'Alice2' }));
 check('second createGame in same room rejected', !!dupe, dupe);

@@ -79,7 +79,7 @@ logSection('TEXT — names and chat');
 
   log('\n--- createGame / joinGame names ---', 'magenta');
   const p = accepts('createGame', { playerName: '  Alice ' }, 'trimmed name accepted');
-  assert(p.playerName === 'Alice' && p.isExtended === false && p.enableSpecialBuild === true, 'defaults applied');
+  assert(p.playerName === 'Alice' && p.isExtended === false && p.enableSpecialBuild === false, 'defaults applied (Special Building off until it has a UI)');
   rejects('createGame', {}, 'missing name rejected', 'Name is required');
   rejects('createGame', { playerName: '   ' }, 'blank name rejected', 'Name is required');
   rejects('createGame', { playerName: 'x'.repeat(LIMITS.NAME_MAX + 1) }, 'over-long name rejected');

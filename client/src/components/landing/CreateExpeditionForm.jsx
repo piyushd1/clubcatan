@@ -3,6 +3,13 @@ import { Button } from '../../components/ui';
 import { LandingField } from './LandingField';
 import { LandingToggle } from './LandingToggle';
 
+/**
+ * Special Building (5-6 player rule) is switched off until the game screen
+ * has Build / Pass controls for it (Phase 4). With it on, the first End Turn
+ * froze every 5-6 player game (F02). The toggle returns, defaulting on, then.
+ */
+const SPECIAL_BUILD_AVAILABLE = false;
+
 export function CreateExpeditionForm({ defaultName = '', onCreate, busy, error }) {
   const [name, setName] = useState(defaultName);
   const [extended, setExtended] = useState(false);
@@ -18,7 +25,7 @@ export function CreateExpeditionForm({ defaultName = '', onCreate, busy, error }
     onCreate({
       playerName: name.trim(),
       isExtended: extended,
-      enableSpecialBuild: extended ? specialBuild : false,
+      enableSpecialBuild: SPECIAL_BUILD_AVAILABLE && extended ? specialBuild : false,
     });
   };
 
@@ -43,15 +50,17 @@ export function CreateExpeditionForm({ defaultName = '', onCreate, busy, error }
           checked={extended}
           onChange={setExtended}
         />
-        <LandingToggle
-          label="Special Building phase"
-          hint={extended
-            ? 'Between turns, others may build with their own resources.'
-            : 'Only available in 5-6 player mode.'}
-          checked={extended && specialBuild}
-          onChange={setSpecialBuild}
-          disabled={!extended}
-        />
+        {SPECIAL_BUILD_AVAILABLE ? (
+          <LandingToggle
+            label="Special Building phase"
+            hint={extended
+              ? 'Between turns, others may build with their own resources.'
+              : 'Only available in 5-6 player mode.'}
+            checked={extended && specialBuild}
+            onChange={setSpecialBuild}
+            disabled={!extended}
+          />
+        ) : null}
       </div>
 
       {error ? <p className="text-sm font-semibold text-secondary">{error}</p> : null}

@@ -247,7 +247,7 @@ const HANDLERS = {
   // LOBBY
   // --------------------------------------------------------------------------
 
-  async createGame(conn, { playerName, isExtended = false, enableSpecialBuild = true }, ackId) {
+  async createGame(conn, { playerName, isExtended = false, enableSpecialBuild = false }, ackId) {
     if (this.game) return this.ack(conn, ackId, false, 'A game already exists in this room');
     const playerId = crypto.randomUUID();
     const secret = crypto.randomUUID();
