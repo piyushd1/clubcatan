@@ -287,6 +287,11 @@ function createClient(roomCode, host, { getIdentity = () => null, onBound, onBin
     emitStatus();
   }
 
+  /** Drop the current socket and connect again now (manual Retry, backoff retry). */
+  function reconnectNow() {
+    if (!closedByUs) socket.reconnect();
+  }
+
   function onAny(fn) {
     listeners.add(fn);
     return () => listeners.delete(fn);
@@ -328,6 +333,7 @@ function createClient(roomCode, host, { getIdentity = () => null, onBound, onBin
     send,
     call,
     markBound,
+    reconnectNow,
     onAny,
     onStatus,
     close,

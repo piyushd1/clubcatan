@@ -6,7 +6,7 @@ import { Board } from './pages/Board';
 import PWAInstallHint from './components/PWAInstallHint';
 import { useGameStore } from './stores/gameStore';
 import { useRoom, leaveRoom } from './hooks/useRoom';
-import { friendlyError } from './lib/partykit-client';
+import { friendlyError, OFFLINE, TIMEOUT } from './lib/partykit-client';
 import { useScreenWakeLock } from './hooks/useScreenWakeLock';
 import { generateRoomCode } from './lib/room-code';
 import {
@@ -19,6 +19,10 @@ import {
 } from './lib/cache';
 
 const SESSION_KEY = 'clubcatan:session';
+
+/** Re-bind errors that mean the seat really is gone; everything else is retried. */
+const SEAT_GONE_ERRORS = new Set(['Game not found', 'Player not found in game', 'Invalid seat secret']);
+const RETRY_DELAYS_MS = [2000, 4000, 8000];
 
 function loadSession() {
   try {
@@ -67,7 +71,20 @@ function App() {
   const sessionRef = useRef(session);
   sessionRef.current = session;
 
+  // Re-bind trouble that is NOT "your seat is gone": slow ack, socket died
+  // mid-bind, server hiccup. We keep the session and keep trying (F11).
+  const [bindTrouble, setBindTrouble] = useState(false);
+  const retryTimerRef = useRef(null);
+  const retryAttemptRef = useRef(0);
+  const clearRetry = () => {
+    if (retryTimerRef.current) clearTimeout(retryTimerRef.current);
+    retryTimerRef.current = null;
+  };
+
   const onBound = useCallback((result) => {
+    clearRetry();
+    retryAttemptRef.current = 0;
+    setBindTrouble(false);
     if (result?.gameState) useGameStore.getState().setGame(result.gameState);
     // A seat from before secrets existed gets one minted on first reconnect.
     const s = sessionRef.current;
@@ -82,13 +99,33 @@ function App() {
   const onBindError = useCallback(async (err) => {
     const s = sessionRef.current;
     if (!s?.roomCode) return;
-    // Most common reason: the room expired (7-day idle TTL) or the game
-    // was never created on this server. Either way, our session is stale.
-    console.warn('[app] re-bind failed — clearing session', err?.message);
-    await leaveRoom(s.roomCode);
-    saveSession(null);
-    setSession(null);
-    useGameStore.getState().pushNotification('Your expedition ended while you were away.');
+    if (SEAT_GONE_ERRORS.has(err?.message)) {
+      // The server says this seat no longer exists (room expired after 7 idle
+      // days, or the secret doesn't match). Only now is the session stale.
+      console.warn('[app] seat is gone — clearing session', err?.message);
+      clearRetry();
+      setBindTrouble(false);
+      await leaveRoom(s.roomCode);
+      saveSession(null);
+      setSession(null);
+      useGameStore.getState().pushNotification('That game has ended.');
+      return;
+    }
+    // Anything else is transient: keep the seat, retry with backoff.
+    setBindTrouble(true);
+    // TIMEOUT already recycled the socket and OFFLINE means partysocket is
+    // reconnecting on its own; both re-bind on the next open. Other errors
+    // need a nudge.
+    if (err?.message === TIMEOUT || err?.message === OFFLINE) return;
+    clearRetry();
+    const delay = RETRY_DELAYS_MS[Math.min(retryAttemptRef.current, RETRY_DELAYS_MS.length - 1)];
+    retryAttemptRef.current += 1;
+    retryTimerRef.current = setTimeout(() => clientRef.current?.reconnectNow(), delay);
+  }, []);
+
+  const retryNow = useCallback(() => {
+    clearRetry();
+    clientRef.current?.reconnectNow();
   }, []);
 
   const { client, status, bound } = useRoom(session?.roomCode, { identity, onBound, onBindError });
@@ -229,6 +266,8 @@ function App() {
   }, []);
 
   const handleLeave = useCallback(async () => {
+    clearRetry();
+    setBindTrouble(false);
     if (session?.roomCode) await clearActiveGame(session.roomCode);
     await leaveRoom(session?.roomCode);
     setSession(null);
@@ -322,7 +361,7 @@ function App() {
   if (!game) {
     return (
       <>
-        <ConnectingCard code={session.roomCode} status={status} onLeave={handleLeave} />
+        <ConnectingCard code={session.roomCode} status={status} trouble={bindTrouble} onRetry={retryNow} onLeave={handleLeave} />
         {overlays}
       </>
     );
@@ -387,24 +426,34 @@ function SpectatePrompt({ name, onSpectate, onCancel, busy }) {
   );
 }
 
-function ConnectingCard({ code, status, onLeave }) {
+function ConnectingCard({ code, status, trouble, onRetry, onLeave }) {
   const label =
-    status === 'connecting' ? 'Connecting to the edge…' :
-    status === 'open' ? 'Joining the expedition…' :
+    trouble ? 'Still trying to reach the table…' :
+    status === 'connecting' ? 'Connecting…' :
+    status === 'open' ? 'Finding your seat…' :
     status === 'closed' ? 'Reconnecting…' :
     'Connecting…';
   return (
     <main className="min-h-dvh bg-surface flex items-center justify-center px-6">
       <div className="max-w-sm w-full flex flex-col items-center gap-6 text-center">
         <p className="text-xs font-bold uppercase tracking-[0.25em] text-on-surface/50">Expedition {code}</p>
-        <div className="flex items-center gap-3 text-on-surface-variant">
-          <span className="inline-block h-3 w-3 rounded-full bg-primary animate-pulse" aria-hidden="true" />
+        <div className="flex items-center gap-3 text-on-surface-variant" role="status">
+          <span className="inline-block h-3 w-3 rounded-full bg-outline animate-pulse" aria-hidden="true" />
           <span className="text-sm font-semibold">{label}</span>
         </div>
+        {trouble ? (
+          <button
+            type="button"
+            onClick={onRetry}
+            className="rounded-full bg-primary px-6 py-3 text-sm font-extrabold text-on-primary shadow-ambient"
+          >
+            Retry
+          </button>
+        ) : null}
         <button
           type="button"
           onClick={onLeave}
-          className="text-sm font-semibold text-on-surface-variant underline decoration-on-surface-variant/40 underline-offset-4 hover:decoration-on-surface-variant"
+          className="min-h-[44px] px-4 text-sm font-semibold text-on-surface-variant underline decoration-on-surface-variant/40 underline-offset-4 hover:decoration-on-surface-variant"
         >
           Cancel
         </button>
