@@ -626,6 +626,15 @@ const HANDLERS = {
       });
       await this.persist();
       this.broadcastGameState();
+    } else if (result.voided) {
+      // The proposer no longer holds the offered cards. The engine left the
+      // game untouched; clearing the offer is a server decision, applied here
+      // so it is saved and every client drops the dialog together (F08).
+      const proposer = game.players[game.tradeOffer?.from]?.name ?? 'The proposer';
+      game.tradeOffer = null;
+      this.broadcast({ type: 'tradeVoided', reason: `${proposer} no longer has the cards` });
+      await this.persist();
+      this.broadcastGameState();
     }
     this.ack(conn, ackId, result.success, result.success ? result : result.error);
   },

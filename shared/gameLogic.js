@@ -1973,11 +1973,12 @@ export function respondToTrade(game, playerId, accept) {
     const offerer = game.players[game.tradeOffer.from];
     
     // The offerer may have spent the offered goods (bank trade, build) since
-    // proposing. Re-check so neither side can go negative.
+    // proposing. Re-check so neither side can go negative. A failed call must
+    // not change the game (F08): report `voided` and let the caller clear the
+    // offer, save and broadcast, so every client drops it together.
     for (const [resource, amount] of Object.entries(game.tradeOffer.offer)) {
       if (offerer.resources[resource] < amount) {
-        game.tradeOffer = null;
-        return { success: false, error: 'Offer no longer valid' };
+        return { success: false, error: 'Offer no longer valid', voided: true };
       }
     }
     

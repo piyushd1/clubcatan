@@ -424,10 +424,11 @@ function testPayloadValidation() {
     partner.resources.ore = 1;
     assert(GameLogic.proposeTrade(game, me.id, { brick: ratio }, { ore: 1 }).success, `offer ${ratio} brick for 1 ore`);
     assert(GameLogic.bankTrade(game, me.id, 'brick', ratio, 'wool').success, 'offerer spends the brick at the bank');
+    const before = snapshot(game);
     const r = GameLogic.respondToTrade(game, partner.id, true);
     assert(!r.success && r.error === 'Offer no longer valid', 'stale accept rejected');
     assert(me.resources.brick === 0 && partner.resources.ore === 1, 'nobody went negative, nothing moved');
-    assert(game.tradeOffer === null, 'stale offer cleared');
+    assert(r.voided === true && snapshot(game) === before, 'engine reports voided and leaves the game untouched (server clears it, F08)');
   }
 
   log('\n--- Hole 7: Year of Plenty with a bogus resource ---', 'magenta');
