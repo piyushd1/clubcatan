@@ -183,6 +183,9 @@ export const VALIDATORS = {
   }),
   respondToTrade: (p) => ({ accept: bool(p.accept, 'accept') }),
 
+  // liveness
+  ping: NO_PAYLOAD,
+
   // queries / chat
   getPlayersOnHex: (p) => ({ hexKey: hexKey(p.hexKey) }),
   chatMessage: (p) => ({ message: chat(p.message) }),

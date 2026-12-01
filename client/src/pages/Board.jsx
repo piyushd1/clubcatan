@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useGameStore } from '../stores/gameStore';
+import { friendlyError } from '../lib/partykit-client';
 import { BottomNav, Button, Card, Chip, FactionStripe, PlayerAvatar, ResourceHUD } from '../components/ui';
 import { Icons, ResourceIcons } from '../components/ui/icons';
 import { HexBoard } from '../components/board/HexBoard';
@@ -109,12 +110,12 @@ export function Board({ roomCode, playerId, client, onLeave, spectator = false }
 
   const rollDice = async () => {
     try { await client?.call('rollDice'); }
-    catch (err) { pushNotification(err.message || 'Roll failed'); }
+    catch (err) { pushNotification(friendlyError(err, 'Roll failed')); }
   };
 
   const endTurn = async () => {
     try { await client?.call('endTurn'); }
-    catch (err) { pushNotification(err.message || 'Could not end turn'); }
+    catch (err) { pushNotification(friendlyError(err, 'Could not end turn')); }
   };
 
   const doMoveRobber = useCallback(
@@ -122,7 +123,7 @@ export function Board({ roomCode, playerId, client, onLeave, spectator = false }
       try {
         await client.call('moveRobber', { hexKey, stealFromPlayerId });
       } catch (err) {
-        pushNotification(err.message || 'Cannot move robber there');
+        pushNotification(friendlyError(err, 'Cannot move robber there'));
       }
     },
     [client, pushNotification]
@@ -146,7 +147,7 @@ export function Board({ roomCode, playerId, client, onLeave, spectator = false }
           setStealChooser({ hexKey, players: stealable });
         }
       } catch (err) {
-        pushNotification(err.message || 'Could not query hex');
+        pushNotification(friendlyError(err, 'Could not query hex'));
       }
     },
     [client, game, isRobberTurn, doMoveRobber, pushNotification]
@@ -238,7 +239,7 @@ export function Board({ roomCode, playerId, client, onLeave, spectator = false }
         try {
           await client.call('placeSettlement', { vertexKey: vertex });
         } catch (err) {
-          pushNotification(err.message || 'Cannot place settlement there');
+          pushNotification(friendlyError(err, 'Cannot place settlement there'));
           return;
         }
         // The gameState tick that follows carries setupTurn.settlement; from
@@ -258,7 +259,7 @@ export function Board({ roomCode, playerId, client, onLeave, spectator = false }
         await client.call('placeRoad', { edgeKey: edge });
       } catch (err) {
         setPendingSetup({ vertex: null, edge: null });
-        pushNotification(err.message || 'Road didn’t land — tap an adjacent edge.');
+        pushNotification(friendlyError(err, 'Road didn’t land — tap an adjacent edge.'));
         return;
       }
       setPendingSetup({ vertex: null, edge: null });
@@ -272,7 +273,7 @@ export function Board({ roomCode, playerId, client, onLeave, spectator = false }
         else if (kind === 'road') await client.call('placeRoad', { edgeKey: key });
         setPendingBuild(null);
       } catch (err) {
-        pushNotification(err.message || 'Cannot build');
+        pushNotification(friendlyError(err, 'Cannot build'));
       }
     }
   }, [client, phase, pendingSetup, pendingBuild, committedSettlement, pushNotification]);
@@ -490,7 +491,7 @@ export function Board({ roomCode, playerId, client, onLeave, spectator = false }
           resources={me.resources}
           onSubmit={async (picks) => {
             try { await client.call('discardCards', { resources: picks }); }
-            catch (err) { pushNotification(err.message || 'Discard failed'); }
+            catch (err) { pushNotification(friendlyError(err, 'Discard failed')); }
           }}
         />
       ) : null}
@@ -772,7 +773,7 @@ function TradePanel({ me, game, client, isMyTurn, turnPhase, phase, myIndex, onC
       setGetResource(null);
       onClose();
     } catch (err) {
-      pushNotification(err.message || 'Trade failed');
+      pushNotification(friendlyError(err, 'Trade failed'));
     } finally {
       setBusy(false);
     }
@@ -957,7 +958,7 @@ function PlayerTradeSection({ me, game, client, myIndex, tradable, onClose, push
       setOffer({ ...EMPTY });
       setRequest({ ...EMPTY });
     } catch (err) {
-      pushNotification(err.message || 'Could not propose');
+      pushNotification(friendlyError(err, 'Could not propose'));
     } finally {
       setBusy(false);
     }
@@ -966,7 +967,7 @@ function PlayerTradeSection({ me, game, client, myIndex, tradable, onClose, push
   const cancel = async () => {
     setBusy(true);
     try { await client.call('cancelTrade'); }
-    catch (err) { pushNotification(err.message || 'Could not cancel'); }
+    catch (err) { pushNotification(friendlyError(err, 'Could not cancel')); }
     finally { setBusy(false); }
   };
 
@@ -1072,7 +1073,7 @@ function IncomingTradeModal({ offer, from, me, client, pushNotification }) {
   const respond = async (accept) => {
     setBusy(true);
     try { await client.call('respondToTrade', { accept }); }
-    catch (err) { pushNotification(err.message || 'Trade response failed'); }
+    catch (err) { pushNotification(friendlyError(err, 'Trade response failed')); }
     finally { setBusy(false); }
   };
   return createPortal(
@@ -1233,7 +1234,7 @@ function DevCardPanel({ me, game, client, isMyTurn, turnPhase, phase, onClose, p
     if (!canBuy) return;
     setBusy(true);
     try { await client.call('buyDevCard'); }
-    catch (err) { pushNotification(err.message || 'Buy failed'); }
+    catch (err) { pushNotification(friendlyError(err, 'Buy failed')); }
     finally { setBusy(false); }
   };
 
@@ -1244,7 +1245,7 @@ function DevCardPanel({ me, game, client, isMyTurn, turnPhase, phase, onClose, p
       await client.call('playDevCard', { cardType, params });
       if (cardType === 'roadBuilding' || cardType === 'knight') onClose();
     } catch (err) {
-      pushNotification(err.message || 'Play failed');
+      pushNotification(friendlyError(err, 'Play failed'));
     } finally {
       setBusy(false);
     }
@@ -1376,7 +1377,7 @@ function YearOfPlentyPicker({ remaining, client, pushNotification }) {
   const pick = async (resource) => {
     setBusy(true);
     try { await client.call('yearOfPlentyPick', { resource }); }
-    catch (err) { pushNotification(err.message || 'Pick failed'); }
+    catch (err) { pushNotification(friendlyError(err, 'Pick failed')); }
     finally { setBusy(false); }
   };
   return createPortal(

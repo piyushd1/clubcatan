@@ -62,7 +62,7 @@ logSection('COVERAGE — every server handler has a validator');
     'startGame', 'shuffleBoard', 'rollDice', 'discardCards', 'moveRobber',
     'placeSettlement', 'placeRoad', 'upgradeToCity', 'buyDevCard', 'playDevCard',
     'yearOfPlentyPick', 'bankTrade', 'proposeTrade', 'respondToTrade', 'cancelTrade',
-    'endTurn', 'endSpecialBuild', 'getPlayersOnHex', 'chatMessage',
+    'endTurn', 'endSpecialBuild', 'getPlayersOnHex', 'chatMessage', 'ping',
   ];
   for (const h of handlers) assert(typeof VALIDATORS[h] === 'function', `validator exists for ${h}`);
   rejects('advanceSetup', {}, 'removed advanceSetup type is unknown', 'Unknown message type: advanceSetup');
@@ -180,7 +180,7 @@ logSection('DEV CARDS');
 
 logSection('NO-PAYLOAD TYPES tolerate junk');
 {
-  for (const t of ['startGame', 'shuffleBoard', 'rollDice', 'endTurn', 'endSpecialBuild', 'buyDevCard', 'cancelTrade']) {
+  for (const t of ['startGame', 'shuffleBoard', 'rollDice', 'endTurn', 'endSpecialBuild', 'buyDevCard', 'cancelTrade', 'ping']) {
     const r = ok(t, { anything: 'goes', nested: { deep: [1, 2, 3] } });
     assert(r.ok && Object.keys(r.payload).length === 0, `${t} ignores junk payload`);
   }

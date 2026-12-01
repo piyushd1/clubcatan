@@ -6,6 +6,7 @@ import { Board } from './pages/Board';
 import PWAInstallHint from './components/PWAInstallHint';
 import { useGameStore } from './stores/gameStore';
 import { useRoom, leaveRoom } from './hooks/useRoom';
+import { friendlyError } from './lib/partykit-client';
 import { useScreenWakeLock } from './hooks/useScreenWakeLock';
 import { generateRoomCode } from './lib/room-code';
 import {
@@ -55,7 +56,42 @@ function App() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(null);
 
-  const { client, status } = useRoom(session?.roomCode);
+  // Who this socket should be on the server: a seat (playerId + secret), a
+  // spectator slot, or nobody yet (fresh create/join in progress). The socket
+  // client re-binds this identity on every (re)open; see partykit-client.js.
+  const identity = session?.playerId
+    ? { playerId: session.playerId, secret: session.secret }
+    : session?.spectator
+      ? { spectator: true, name: session.name }
+      : null;
+  const sessionRef = useRef(session);
+  sessionRef.current = session;
+
+  const onBound = useCallback((result) => {
+    if (result?.gameState) useGameStore.getState().setGame(result.gameState);
+    // A seat from before secrets existed gets one minted on first reconnect.
+    const s = sessionRef.current;
+    if (result?.secret && s?.playerId && !s.secret) {
+      const upgraded = { ...s, secret: result.secret };
+      setSession(upgraded);
+      saveSession(upgraded);
+      upsertRecentRoom({ code: upgraded.roomCode, playerId: upgraded.playerId, secret: upgraded.secret, name: upgraded.name }).catch(() => {});
+    }
+  }, []);
+
+  const onBindError = useCallback(async (err) => {
+    const s = sessionRef.current;
+    if (!s?.roomCode) return;
+    // Most common reason: the room expired (7-day idle TTL) or the game
+    // was never created on this server. Either way, our session is stale.
+    console.warn('[app] re-bind failed — clearing session', err?.message);
+    await leaveRoom(s.roomCode);
+    saveSession(null);
+    setSession(null);
+    useGameStore.getState().pushNotification('Your expedition ended while you were away.');
+  }, []);
+
+  const { client, status, bound } = useRoom(session?.roomCode, { identity, onBound, onBindError });
   const clientRef = useRef(null);
   useEffect(() => { clientRef.current = client; }, [client]);
   // Dev-only escape hatch for poking the protocol from DevTools:
@@ -90,56 +126,6 @@ function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Once the socket opens, re-bind our identity on the server so it knows which
-  // seat (or spectator slot) this connection represents:
-  //   - players call `reconnect` with their stored playerId;
-  //   - spectators have no playerId, so they re-run `joinAsSpectator` (idempotent
-  //     on the server) — otherwise a reloaded spectator sat on the connecting
-  //     card forever.
-  // Skips when we have neither (fresh create/join flow — those use
-  // call('createGame')/call('joinGame') instead, which implicitly bind).
-  //
-  // We also dedupe per (client, identity) — the effect re-fires whenever
-  // `session` changes, and after a successful create/join the session updates
-  // from {playerId: null} to {playerId: real}, which would otherwise trigger
-  // a needless second reconnect on the same connection.
-  const reconnectKeyRef = useRef(null);
-  useEffect(() => {
-    if (!client || status !== 'open') return;
-    const asSpectator = !!session?.spectator && !session?.playerId;
-    if (!session?.playerId && !asSpectator) return;
-    const key = `${client.roomCode}:${asSpectator ? 'spectator' : session.playerId}`;
-    if (reconnectKeyRef.current === key) return;
-    reconnectKeyRef.current = key;
-
-    let cancelled = false;
-    (async () => {
-      try {
-        const result = asSpectator
-          ? await client.call('joinAsSpectator', { playerName: session.name })
-          : await client.call('reconnect', { playerId: session.playerId, secret: session.secret });
-        if (cancelled) return;
-        if (result?.gameState) setGame(result.gameState);
-        // A seat from before secrets existed gets one minted on first reconnect.
-        if (result?.secret && !session.secret) {
-          const upgraded = { ...session, secret: result.secret };
-          setSession(upgraded);
-          saveSession(upgraded);
-          upsertRecentRoom({ code: upgraded.roomCode, playerId: upgraded.playerId, secret: upgraded.secret, name: upgraded.name }).catch(() => {});
-        }
-      } catch (err) {
-        if (cancelled) return;
-        // Most common reason: the room expired (7-day idle TTL) or the game
-        // was never created on this server. Either way, our session is stale.
-        console.warn('[app] reconnect failed — clearing session', err?.message);
-        await leaveRoom(session.roomCode);
-        saveSession(null);
-        setSession(null);
-        pushNotification('Your expedition ended while you were away.');
-      }
-    })();
-    return () => { cancelled = true; };
-  }, [client, status, session, setGame, pushNotification]);
 
   const handleCreate = useCallback(async ({ playerName, isExtended, enableSpecialBuild }) => {
     setBusy(true);
@@ -155,6 +141,7 @@ function App() {
       await waitFor(() => (clientRef.current?.isOpen ? clientRef.current : null));
       const c = clientRef.current;
       const result = await c.call('createGame', { playerName, isExtended, enableSpecialBuild });
+      c.markBound();
       if (result?.gameState) setGame(result.gameState);
       const finalSession = { ...nextSession, playerId: result.playerId, secret: result.secret };
       setSession(finalSession);
@@ -162,7 +149,7 @@ function App() {
       await saveActiveGame(roomCode, result.gameState);
       await upsertRecentRoom({ code: roomCode, host: playerName, playerId: result.playerId, secret: result.secret, name: playerName });
     } catch (err) {
-      setError(err?.message || 'Could not create expedition');
+      setError(friendlyError(err, 'Could not create expedition'));
       await leaveRoom();
       setSession(null);
       saveSession(null);
@@ -186,6 +173,7 @@ function App() {
       await waitFor(() => (clientRef.current?.isOpen ? clientRef.current : null));
       const c = clientRef.current;
       const result = await c.call('joinGame', { playerName });
+      c.markBound();
       if (result?.gameState) setGame(result.gameState);
       const finalSession = { ...nextSession, playerId: result.playerId, secret: result.secret };
       setSession(finalSession);
@@ -193,7 +181,7 @@ function App() {
       await saveActiveGame(roomCode, result.gameState);
       await upsertRecentRoom({ code: roomCode, playerId: result.playerId, secret: result.secret, name: playerName });
     } catch (err) {
-      const msg = err?.message || 'Could not join expedition';
+      const msg = friendlyError(err, 'Could not join expedition');
       if (msg.startsWith('already_started:')) {
         // Don't tear down the session yet — we still have the open socket.
         // Ask the user if they want to spectate; handleSpectate or Cancel
@@ -218,12 +206,13 @@ function App() {
     try {
       const c = clientRef.current;
       const result = await c.call('joinAsSpectator', { playerName });
+      c.markBound();
       if (result?.gameState) setGame(result.gameState);
       const spectSession = { roomCode, playerId: null, name: playerName, spectator: true };
       setSession(spectSession);
       saveSession(spectSession);
     } catch (err) {
-      setError(err?.message || 'Could not spectate');
+      setError(friendlyError(err, 'Could not spectate'));
       await leaveRoom();
       setSession(null);
       saveSession(null);
@@ -242,7 +231,6 @@ function App() {
   const handleLeave = useCallback(async () => {
     if (session?.roomCode) await clearActiveGame(session.roomCode);
     await leaveRoom(session?.roomCode);
-    reconnectKeyRef.current = null;
     setSession(null);
     saveSession(null);
     useGameStore.getState().reset();
@@ -265,7 +253,7 @@ function App() {
     try {
       await client.call('startGame');
     } catch (err) {
-      pushNotification(err?.message || 'Could not start');
+      pushNotification(friendlyError(err, 'Could not start'));
     } finally {
       setBusy(false);
     }

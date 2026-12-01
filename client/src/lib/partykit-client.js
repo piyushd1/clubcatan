@@ -1,8 +1,7 @@
 import PartySocket from 'partysocket';
 
 /**
- * Thin wrapper around `partysocket` that matches the legacy Socket.io ergonomics
- * (a Promise-returning RPC alongside fire-and-forget broadcasts) while keeping
+ * Thin wrapper around `partysocket` that adds a Promise-returning RPC on top of
  * the JSON envelope protocol our server speaks:
  *
  *   Client -> { type, ackId?, payload }
@@ -10,11 +9,19 @@ import PartySocket from 'partysocket';
  *          -> { type: '<event>', ... }                         (broadcasts)
  *          -> { type: 'gameState', state }                     (per-player view)
  *
- * Everything except `_ack` fans out to listeners. Ack messages resolve the
- * matching call promise.
+ * Seat binding. The server knows which seat a socket represents only after
+ * that socket sends `createGame`, `joinGame`, `joinAsSpectator` or
+ * `reconnect`. partysocket reconnects transparently (Wi-Fi blip, phone wake,
+ * app switch), and every new socket starts unbound. So on EVERY `open`, if we
+ * hold an identity, we re-bind before anything else, and game actions wait
+ * for that bind. This is the fix for F03: before, re-binding happened once
+ * per session and a reconnected phone was "Not in a game" until a reload.
  *
- * `partysocket` auto-reconnects with backoff — we don't implement our own.
+ * Offline behaviour. Nothing is queued while the socket is down
+ * (`maxEnqueuedMessages: 0`): a tap made offline fails at once with `OFFLINE`
+ * instead of replaying minutes later out of context.
  */
+
 /**
  * Resolve the WebSocket host for the current environment.
  *
@@ -32,7 +39,20 @@ const DEFAULT_HOST = (() => {
   return host;
 })();
 
-const CALL_TIMEOUT_MS = 8000;
+/** A call with no ack in this long fails, and the socket is recycled. */
+export const CALL_TIMEOUT_MS = 12_000;
+/** Liveness ping while the page is visible; catches half-open sockets. */
+const PING_INTERVAL_MS = 20_000;
+const PING_TIMEOUT_MS = 5_000;
+/** How long a game action waits for an in-progress re-bind before failing. */
+const BIND_WAIT_MS = 6_000;
+
+/** Error messages the UI can recognise. */
+export const OFFLINE = 'OFFLINE';
+export const TIMEOUT = 'TIMEOUT';
+
+/** Calls that establish (or don't need) a seat binding. */
+const BINDING_TYPES = new Set(['createGame', 'joinGame', 'joinAsSpectator', 'reconnect', 'ping']);
 
 let currentClient = null;
 
@@ -40,10 +60,18 @@ export function getClient() {
   return currentClient;
 }
 
-export function openRoom(roomCode, { host = DEFAULT_HOST } = {}) {
+/**
+ * @param {string} roomCode
+ * @param {object} opts
+ * @param {() => ({playerId: string, secret?: string} | {spectator: true, name: string} | null)} [opts.getIdentity]
+ *        Read the current identity at bind time (so a later create/join is seen).
+ * @param {(result: any) => void} [opts.onBound]   re-bind succeeded (result has gameState)
+ * @param {(err: Error) => void} [opts.onBindError] re-bind was rejected or failed
+ */
+export function openRoom(roomCode, { host = DEFAULT_HOST, getIdentity, onBound, onBindError } = {}) {
   // Close any prior room — we only keep one room open at a time.
   currentClient?.close();
-  const client = createClient(roomCode, host);
+  const client = createClient(roomCode, host, { getIdentity, onBound, onBindError });
   currentClient = client;
   return client;
 }
@@ -53,18 +81,116 @@ export function closeRoom() {
   currentClient = null;
 }
 
-function createClient(roomCode, host) {
+function createClient(roomCode, host, { getIdentity = () => null, onBound, onBindError }) {
   const pending = new Map(); // ackId -> { resolve, reject, timer }
   const listeners = new Set();
+  const statusListeners = new Set();
   let opened = false;
+  let bound = false;
+  let bindPromise = null; // in-flight re-bind, if any
+  let closedByUs = false;
+  let pingTimer = null;
 
   const socket = new PartySocket({
     host,
     room: roomCode,
+    maxEnqueuedMessages: 0,
   });
 
-  const onOpen = () => { opened = true; };
-  const onClose = () => { opened = false; };
+  const emitStatus = () => {
+    const s = { open: opened, bound };
+    for (const fn of statusListeners) {
+      try { fn(s); } catch (err) { console.error('[partykit] status listener threw', err); }
+    }
+  };
+
+  // ---------- low-level request/ack ----------
+
+  function rawCall(type, payload = {}, timeoutMs = CALL_TIMEOUT_MS) {
+    const ackId = cryptoRandomId();
+    return new Promise((resolve, reject) => {
+      if (!opened) return reject(new Error(OFFLINE));
+      const timer = setTimeout(() => {
+        pending.delete(ackId);
+        reject(new Error(TIMEOUT));
+        // No answer in this long usually means a half-open socket (Wi-Fi to
+        // cellular handoff). Recycle it; the new socket re-binds itself.
+        if (!closedByUs) socket.reconnect();
+      }, timeoutMs);
+      pending.set(ackId, { resolve, reject, timer });
+      try {
+        socket.send(JSON.stringify({ type, ackId, payload }));
+      } catch (err) {
+        clearTimeout(timer);
+        pending.delete(ackId);
+        reject(err);
+      }
+    });
+  }
+
+  // ---------- seat binding ----------
+
+  /** Send the identity's binding call on the current socket. */
+  function rebind() {
+    const identity = getIdentity();
+    if (!identity) return Promise.resolve(null);
+    if (bindPromise) return bindPromise;
+    const call = identity.spectator
+      ? rawCall('joinAsSpectator', { playerName: identity.name })
+      : rawCall('reconnect', { playerId: identity.playerId, secret: identity.secret });
+    bindPromise = call.then(
+      (result) => {
+        bindPromise = null;
+        bound = true;
+        emitStatus();
+        onBound?.(result);
+        return result;
+      },
+      (err) => {
+        bindPromise = null;
+        bound = false;
+        emitStatus();
+        onBindError?.(err);
+        throw err;
+      }
+    );
+    return bindPromise;
+  }
+
+  /** Wait (briefly) for the socket to be bound before a game action. */
+  async function ensureBound() {
+    if (bound) return;
+    if (!getIdentity()) return; // fresh create/join flow: nothing to bind yet
+    if (!opened) throw new Error(OFFLINE);
+    const wait = bindPromise ?? rebind();
+    const timeout = new Promise((_, reject) => setTimeout(() => reject(new Error(OFFLINE)), BIND_WAIT_MS));
+    await Promise.race([wait, timeout]);
+    if (!bound) throw new Error(OFFLINE);
+  }
+
+  // ---------- socket events ----------
+
+  const onOpen = () => {
+    opened = true;
+    bound = false;
+    emitStatus();
+    rebind().catch(() => { /* surfaced via onBindError */ });
+    startPinging();
+  };
+
+  const onClose = () => {
+    opened = false;
+    bound = false;
+    bindPromise = null;
+    stopPinging();
+    // Calls in flight on the dead socket will never be answered.
+    for (const [id, entry] of pending) {
+      clearTimeout(entry.timer);
+      entry.reject(new Error(OFFLINE));
+      pending.delete(id);
+    }
+    emitStatus();
+  };
 
   const onMessage = (ev) => {
     let msg;
@@ -91,28 +217,74 @@ function createClient(roomCode, host) {
   socket.addEventListener('close', onClose);
   socket.addEventListener('message', onMessage);
 
-  /** Fire-and-forget. Safe to call before the socket is fully open — partysocket queues. */
+  // ---------- liveness: wake, network return, periodic ping ----------
+
+  function ping() {
+    if (!opened) return;
+    rawCall('ping', {}, PING_TIMEOUT_MS).catch(() => { /* rawCall recycles the socket on timeout */ });
+  }
+
+  function startPinging() {
+    stopPinging();
+    pingTimer = setInterval(() => {
+      if (typeof document === 'undefined' || document.visibilityState === 'visible') ping();
+    }, PING_INTERVAL_MS);
+  }
+
+  function stopPinging() {
+    if (pingTimer) clearInterval(pingTimer);
+    pingTimer = null;
+  }
+
+  /** Phone woke up or the network came back: don't wait for backoff. */
+  const onWake = () => {
+    if (closedByUs) return;
+    if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return;
+    if (opened) ping();
+    else socket.reconnect();
+  };
+
+  if (typeof window !== 'undefined') {
+    document.addEventListener('visibilitychange', onWake);
+    window.addEventListener('online', onWake);
+  }
+
+  // ---------- public API ----------
+
+  /** Fire-and-forget. Dropped while offline (nothing is queued). */
   function send(type, payload = {}) {
+    if (!opened) return;
     socket.send(JSON.stringify({ type, payload }));
   }
 
-  /** Promise-based RPC. Resolves with server's `result`, rejects with Error on failure/timeout. */
-  function call(type, payload = {}) {
-    const ackId = cryptoRandomId();
-    return new Promise((resolve, reject) => {
-      const timer = setTimeout(() => {
-        pending.delete(ackId);
-        reject(new Error(`Timed out waiting for ${type}`));
-      }, CALL_TIMEOUT_MS);
-      pending.set(ackId, { resolve, reject, timer });
-      try {
-        socket.send(JSON.stringify({ type, ackId, payload }));
-      } catch (err) {
-        clearTimeout(timer);
-        pending.delete(ackId);
-        reject(err);
+  /**
+   * Promise-based RPC. Resolves with the server's `result`; rejects with
+   * Error(OFFLINE) when disconnected, Error(TIMEOUT) when unanswered, or the
+   * server's error message. A "Not in a game" answer while we hold an
+   * identity means the socket lost its binding: re-bind once and retry once.
+   */
+  async function call(type, payload = {}) {
+    if (!opened) throw new Error(OFFLINE);
+    if (!BINDING_TYPES.has(type)) await ensureBound();
+    try {
+      return await rawCall(type, payload);
+    } catch (err) {
+      if (err?.message === 'Not in a game' && getIdentity() && opened) {
+        bound = false;
+        await rebind();
+        return rawCall(type, payload);
       }
-    });
+      throw err;
+    }
+  }
+
+  /**
+   * The caller just bound this socket itself (createGame/joinGame/
+   * joinAsSpectator succeeded). Future reopens re-bind via getIdentity().
+   */
+  function markBound() {
+    bound = true;
+    emitStatus();
   }
 
   function onAny(fn) {
@@ -120,16 +292,29 @@ function createClient(roomCode, host) {
     return () => listeners.delete(fn);
   }
 
+  function onStatus(fn) {
+    statusListeners.add(fn);
+    fn({ open: opened, bound });
+    return () => statusListeners.delete(fn);
+  }
+
   function close() {
+    closedByUs = true;
+    stopPinging();
     socket.removeEventListener('open', onOpen);
     socket.removeEventListener('close', onClose);
     socket.removeEventListener('message', onMessage);
+    if (typeof window !== 'undefined') {
+      document.removeEventListener('visibilitychange', onWake);
+      window.removeEventListener('online', onWake);
+    }
     for (const entry of pending.values()) {
       clearTimeout(entry.timer);
       entry.reject(new Error('Connection closed'));
     }
     pending.clear();
     listeners.clear();
+    statusListeners.clear();
     socket.close();
     if (currentClient && currentClient.roomCode === roomCode) currentClient = null;
   }
@@ -139,9 +324,12 @@ function createClient(roomCode, host) {
     host,
     socket,
     get isOpen() { return opened; },
+    get isBound() { return bound; },
     send,
     call,
+    markBound,
     onAny,
+    onStatus,
     close,
   };
 }
@@ -154,4 +342,12 @@ function cryptoRandomId() {
     Math.random().toString(36).slice(2, 10) +
     Math.random().toString(36).slice(2, 10)
   );
+}
+
+/** Plain-language text for connection-level errors; other messages pass through. */
+export function friendlyError(err, fallback = 'Something went wrong') {
+  const m = err?.message || '';
+  if (m === OFFLINE || m === 'Connection closed') return "You're offline. Try again once you're reconnected.";
+  if (m === TIMEOUT || m.startsWith('Timed out')) return "The game didn't answer. Check your connection and try again.";
+  return m || fallback;
 }
