@@ -13,12 +13,15 @@
     "test:logic": "node tests/test-game.js && node tests/test-edge-cases.js && node tests/test-full-game.js && node tests/test-longest-road-rigorous.js && node tests/test-special-build.js && node tests/test-server-authority.js && node tests/test-validate.js",
     "test:smoke": "node tests/smoke-ws.mjs",
     "test:restart": "npm run build && node tests/smoke-restart.mjs",
-    "test": "npm run test:client && npm run test:logic"
+    "test": "npm run test:client && npm run test:logic",
+    "test:bots": "node playtest/run.mjs --quick",
+    "test:e2e": "playwright test"
   },
   "dependencies": {
     "partyserver": "^0.5.10"
   },
   "devDependencies": {
+    "@playwright/test": "^1.56.1",
     "wrangler": "^4.168.0"
   }
 }

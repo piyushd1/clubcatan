@@ -48,3 +48,15 @@ images-inspiration/
 # Agent scratch directories — should never reach the repo
 .jules/
 .Jules/
+
+# Raw playtest artifacts (transcripts, per-run findings). Curated reports live
+# in docs/playtest/.
+playtest/reports/
+playtest/ui/reports/
+
+# Playwright output
+test-results/
+playwright-report/
+
+# Mirrored playtest harness node_modules (installed per run)
+playtest/ui/node_modules/

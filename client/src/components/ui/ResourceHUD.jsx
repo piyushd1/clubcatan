@@ -22,7 +22,7 @@ export const ResourceHUD = forwardRef(function ResourceHUD(
     'bottom-[calc(env(safe-area-inset-bottom,0px)+88px)]',
     'flex items-center gap-1 px-2 py-1.5 rounded-full',
     'bg-surface/70 backdrop-blur-xl',
-    'supports-[not(backdrop-filter:blur(0))]:bg-surface/96',
+    'supports-[not(backdrop-filter:blur(0))]:bg-surface/95',
     'shadow-ambient ring-1 ring-outline-variant/20',
     'max-w-[calc(100vw-16px)]',
     className,

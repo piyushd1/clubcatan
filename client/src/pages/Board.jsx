@@ -317,7 +317,7 @@ export function Board({ roomCode, playerId, client, onLeave, spectator = false }
     <main className="relative min-h-dvh bg-surface pb-[calc(88px+env(safe-area-inset-bottom))]" style={{ touchAction: 'pan-y' }}>
       {/* Sticky header — backdrop-blur moved to an inner span (iOS Safari
           routing bug on blur-filter containers could swallow touches). */}
-      <header className="sticky top-0 z-30 px-4 pt-[max(12px,env(safe-area-inset-top))] pb-3 bg-surface/96">
+      <header className="sticky top-0 z-30 px-4 pt-[max(12px,env(safe-area-inset-top))] pb-3 bg-surface/95">
         <span aria-hidden="true" className="absolute inset-0 -z-10 backdrop-blur-xl supports-[not(backdrop-filter:blur(0))]:hidden" />
         <div className="flex items-center justify-between gap-3">
           <button type="button" aria-label="Leave" onClick={onLeave} className="rounded-full p-2 text-primary hover:bg-surface-container">

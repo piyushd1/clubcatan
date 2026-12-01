@@ -97,7 +97,7 @@ function InstallCard({ title, body, primary, onDismiss }) {
     <div
       role="dialog"
       aria-labelledby="pwa-install-title"
-      className="fixed inset-x-3 bottom-3 z-50 mx-auto max-w-md rounded-xl bg-surface/92 backdrop-blur-xl shadow-ambient ring-1 ring-outline-variant/60 p-4 flex items-start gap-3"
+      className="fixed inset-x-3 bottom-3 z-50 mx-auto max-w-md rounded-xl bg-surface/95 backdrop-blur-xl shadow-ambient ring-1 ring-outline-variant/60 p-4 flex items-start gap-3"
     >
       <div className="flex-1 min-w-0">
         <h2 id="pwa-install-title" className="text-sm font-semibold text-on-surface">

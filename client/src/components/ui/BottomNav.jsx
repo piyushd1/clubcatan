@@ -18,7 +18,7 @@ export const BottomNav = forwardRef(function BottomNav(
   const classes = [
     'fixed bottom-0 left-0 right-0 z-50',
     'pb-[env(safe-area-inset-bottom)]',
-    'bg-surface/70 supports-[not(backdrop-filter:blur(0))]:bg-surface/96',
+    'bg-surface/70 supports-[not(backdrop-filter:blur(0))]:bg-surface/95',
     'backdrop-blur-xl',
     'rounded-t-[2rem]',
     'shadow-[0_-8px_32px_rgba(26,28,24,0.06)]',
