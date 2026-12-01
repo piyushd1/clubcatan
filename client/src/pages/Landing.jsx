@@ -11,7 +11,7 @@ import { JoinExpeditionForm } from '../components/landing/JoinExpeditionForm';
  * Pure presentational — all async work (opening a PartyKit room, RPC-ing the
  * server) happens in App.jsx via `onCreate`/`onJoin` callbacks.
  */
-export function Landing({ defaultName = '', invitedCode = null, onCreate, onJoin, busy, error }) {
+export function Landing({ defaultName = '', invitedCode = null, onCreate, onJoin, busy, error, recentGames = [], onRejoin }) {
   // A shared `?room=XXXXXX` link drops straight into Join mode with the code
   // pre-filled. User only has to type their name.
   const [mode, setMode] = useState(invitedCode ? 'join' : null);
@@ -24,6 +24,23 @@ export function Landing({ defaultName = '', invitedCode = null, onCreate, onJoin
           <h1 className="mt-2 text-5xl font-extrabold tracking-display text-primary">ClubCatan</h1>
           <p className="mt-2 text-sm text-on-surface-variant">Catan for your group, built for phones.</p>
         </header>
+
+        {mode === null && recentGames.length > 0 ? (
+          <section aria-labelledby="your-games" className="flex flex-col gap-2">
+            <h2 id="your-games" className="text-xs font-bold uppercase tracking-[0.25em] text-on-surface-variant">Your games</h2>
+            {recentGames.map((g) => (
+              <div key={g.code} className="flex items-center justify-between gap-3 rounded-xl bg-surface-low px-4 py-3">
+                <div className="min-w-0">
+                  <p className="text-base font-extrabold tracking-widest text-primary">{g.code}</p>
+                  <p className="truncate text-sm text-on-surface-variant">as {g.name ?? 'you'}</p>
+                </div>
+                <Button onClick={() => onRejoin?.(g)} aria-label={`Rejoin ${g.code} as ${g.name ?? 'you'}`}>
+                  Rejoin
+                </Button>
+              </div>
+            ))}
+          </section>
+        ) : null}
 
         {mode === null ? (
           <div className="flex flex-col gap-3">

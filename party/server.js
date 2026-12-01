@@ -268,12 +268,38 @@ const HANDLERS = {
     });
   },
 
-  async joinGame(conn, { playerName }, ackId) {
+  async joinGame(conn, { playerName, joinToken }, ackId) {
     const game = this.requireGame(conn, ackId);
     if (!game) return;
+
+    // Idempotent join (U53): the phone sends a per-room token it keeps in
+    // localStorage. If that token already holds a seat (an earlier join whose
+    // reply was lost, or a player who cleared their session), hand the same
+    // seat back instead of creating a ghost duplicate.
+    if (joinToken) {
+      const existing = game.players.find((p) => p.joinToken && p.joinToken === joinToken);
+      if (existing) {
+        if (!existing.secret) existing.secret = crypto.randomUUID();
+        for (const other of this.getConnections()) {
+          if (other.id !== conn.id && other.state?.role === 'player' && other.state.playerId === existing.id) {
+            other.setState(null);
+          }
+        }
+        this.bindPlayer(conn, existing.id);
+        await this.persist();
+        return this.ack(conn, ackId, true, {
+          gameCode: this.name,
+          playerId: existing.id,
+          secret: existing.secret,
+          rejoined: true,
+          gameState: GameLogic.getPlayerView(game, existing.id),
+        });
+      }
+    }
+
     const playerId = crypto.randomUUID();
     const secret = crypto.randomUUID();
-    const result = GameLogic.addPlayer(game, { id: playerId, name: playerName, secret });
+    const result = GameLogic.addPlayer(game, { id: playerId, name: playerName, secret, joinToken });
     if (!result.success) {
       // Signal to the client that spectating is a possibility when a join is
       // rejected because the game has already started. The client shows a
@@ -290,6 +316,30 @@ const HANDLERS = {
       gameState: GameLogic.getPlayerView(game, playerId),
     });
     this.broadcast({ type: 'playerJoined', playerName });
+    this.broadcastGameState();
+  },
+
+  /**
+   * Leave the lobby for good (F04). Only before the game starts — once seats
+   * are dealt, leaving is client-side only and the seat waits for a rejoin.
+   */
+  async leaveGame(conn, _payload, ackId) {
+    const playerId = this.requirePlayer(conn, ackId);
+    const game = this.requireGame(conn, ackId);
+    if (!playerId || !game) return;
+    const leaving = game.players.find((p) => p.id === playerId);
+    const result = GameLogic.removePlayer(game, playerId);
+    if (!result.success) return this.ack(conn, ackId, false, result.error);
+    conn.setState(null);
+    if (result.empty) {
+      // Nobody left: forget the room so the code can be reused.
+      await this.ctx.storage.deleteAll();
+      this.game = null;
+      return this.ack(conn, ackId, true, { left: true });
+    }
+    await this.persist();
+    this.ack(conn, ackId, true, { left: true });
+    this.broadcast({ type: 'playerLeft', playerName: leaving?.name ?? 'A player' });
     this.broadcastGameState();
   },
 

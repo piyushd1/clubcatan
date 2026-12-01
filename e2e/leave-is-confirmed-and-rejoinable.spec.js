@@ -66,16 +66,19 @@ test.describe('leaving a game', () => {
     await table.addBots(1, { host: true });
 
     await app.joinGame(room);
-    await expect(page.getByText(/Waiting for the host|Share to Invite/)).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByText(/Waiting for the host/).first()).toBeVisible({ timeout: 15_000 });
     await waitFor(() => table.view?.players.length === 2);
     const first = await app.session();
+    expect(first?.playerId).toBeTruthy();
 
-    // Simulate "did my join go through?" → player reloads the invite link and joins again.
+    // The join "didn't go through" as far as the phone knows (reply lost,
+    // session wiped), so the player opens the invite link and joins again.
+    await page.evaluate(() => localStorage.removeItem('clubcatan:session'));
     await app.joinGame(room);
-    await expect(page.getByText(/Waiting for the host|Share to Invite|Rejoin|already/)).toBeVisible({ timeout: 15_000 });
-    await page.waitForTimeout(1000);
+    await expect(page.getByText(/Waiting for the host/).first()).toBeVisible({ timeout: 15_000 });
+    await page.waitForTimeout(800);
     expect(table.view.players.length, 'a second join from the same phone must reuse the seat').toBe(2);
     const second = await app.session();
-    expect(second?.playerId ?? first?.playerId).toBe(first?.playerId);
+    expect(second?.playerId, 'same seat handed back').toBe(first.playerId);
   });
 });

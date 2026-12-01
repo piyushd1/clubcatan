@@ -125,6 +125,29 @@ function testPhaseGuards() {
     assert(game.hostId === 'A', 'hostId is the creator regardless of seat shuffle');
   }
 
+  log('\n--- removePlayer: lobby only, recolours seats, hands host on (F04) ---', 'magenta');
+  {
+    const game = lobbyGame();
+    const r = GameLogic.removePlayer(game, 'A');
+    assert(r.success && !r.empty, 'host can leave the lobby');
+    assert(game.players.map((p) => p.id).join(',') === 'B,C', 'seat removed');
+    assert(game.hostId === 'B', 'host passes to the next seat');
+    assert(game.players[0].color === GameLogic.PLAYER_COLORS[0] && game.players[1].color === GameLogic.PLAYER_COLORS[1], 'remaining seats recoloured in join order');
+    assert(!GameLogic.removePlayer(game, 'nobody').success, 'unknown player rejected');
+    GameLogic.removePlayer(game, 'C');
+    const last = GameLogic.removePlayer(game, 'B');
+    assert(last.success && last.empty && game.hostId === null, 'last player out empties the lobby');
+    const started = setupGame();
+    const before = snapshot(started);
+    const r2 = GameLogic.removePlayer(started, started.players[0].id);
+    assert(!r2.success && r2.error === 'Game already started', 'no removal once seats are dealt');
+    assert(snapshot(started) === before, 'started game untouched');
+    const g2 = lobbyGame();
+    GameLogic.addPlayer(g2, { id: 'D', name: 'Dee', joinToken: 'tok' });
+    assert(g2.players[3].joinToken === 'tok', 'join token stored on the seat');
+    assert(!JSON.stringify(GameLogic.getPlayerView(g2, 'A')).includes('tok'), 'join token never reaches a view');
+  }
+
   log('\n--- Seat secrets never reach a view (F01) ---', 'magenta');
   {
     const game = GameLogic.createGame('ROOM', { id: 'A', name: 'Alice', secret: 's-alice' });

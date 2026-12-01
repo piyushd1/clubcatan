@@ -15,8 +15,10 @@ import { factionForSeat } from '../lib/game-ui';
 export function Lobby({ roomCode, playerId, onStart, onLeave, onCopy, busy }) {
   const game = useGameStore((s) => s.game);
   const players = game?.players ?? [];
-  const host = players[0];
-  const isHost = host?.id === playerId;
+  // hostId is stable; seat 0 is only the host until someone leaves the lobby.
+  const hostId = game?.hostId ?? players[0]?.id;
+  const host = players.find((p) => p.id === hostId) ?? players[0];
+  const isHost = hostId === playerId;
   const isExtended = game?.isExtended ?? false;
   const enableSpecialBuild = game?.enableSpecialBuild ?? false;
   const maxPlayers = isExtended ? 6 : 4;

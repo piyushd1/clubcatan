@@ -915,6 +915,7 @@ export function addPlayer(game, player) {
   game.players.push({
     id: player.id,
     secret: player.secret ?? null, // server-only, see publicPlayer()
+    joinToken: player.joinToken ?? null, // server-only: makes a repeated join idempotent
     name: player.name,
     color: PLAYER_COLORS[game.players.length],
     turnOrder: null, // Will be set when game starts
@@ -933,6 +934,27 @@ export function addPlayer(game, player) {
   });
   
   return { success: true };
+}
+
+/**
+ * Remove a player from the lobby (F04). Only allowed before the game starts:
+ * once seats are dealt, leaving keeps the seat so the player can rejoin.
+ * Remaining seats are recoloured in join order, and if the host left, host
+ * passes to the next seat. Returns { success, empty } — `empty` means the
+ * lobby has nobody left and the room can be forgotten.
+ */
+export function removePlayer(game, playerId) {
+  if (game.phase !== 'waiting') {
+    return { success: false, error: 'Game already started' };
+  }
+  const idx = game.players.findIndex((p) => p.id === playerId);
+  if (idx === -1) return { success: false, error: 'Player not found' };
+
+  game.players.splice(idx, 1);
+  game.players.forEach((p, i) => { p.color = PLAYER_COLORS[i]; });
+  if (game.hostId === playerId) game.hostId = game.players[0]?.id ?? null;
+
+  return { success: true, empty: game.players.length === 0 };
 }
 
 /** 

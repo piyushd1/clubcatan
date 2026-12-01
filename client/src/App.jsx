@@ -15,10 +15,28 @@ import {
   getProfile,
   saveProfile,
   upsertRecentRoom,
+  getRecentRooms,
+  forgetRecentRoom,
   clearActiveGame,
 } from './lib/cache';
 
 const SESSION_KEY = 'clubcatan:session';
+
+/**
+ * Per-room join token (U53). Sent with joinGame; the server hands back the
+ * same seat for a repeated join from this phone instead of a duplicate.
+ */
+function joinTokenFor(roomCode) {
+  const key = `clubcatan:joinToken:${roomCode}`;
+  try {
+    let t = localStorage.getItem(key);
+    if (!t) {
+      t = globalThis.crypto?.randomUUID?.() ?? null;
+      if (t) localStorage.setItem(key, t);
+    }
+    return t ?? undefined;
+  } catch { return undefined; }
+}
 
 /** Re-bind errors that mean the seat really is gone; everything else is retried. */
 const SEAT_GONE_ERRORS = new Set(['Game not found', 'Player not found in game', 'Invalid seat secret']);
@@ -106,6 +124,7 @@ function App() {
       clearRetry();
       setBindTrouble(false);
       await leaveRoom(s.roomCode);
+      forgetRecentRoom(s.roomCode).catch(() => {});
       saveSession(null);
       setSession(null);
       useGameStore.getState().pushNotification('That game has ended.');
@@ -209,7 +228,7 @@ function App() {
       saveSession(nextSession);
       await waitFor(() => (clientRef.current?.isOpen ? clientRef.current : null));
       const c = clientRef.current;
-      const result = await c.call('joinGame', { playerName });
+      const result = await c.call('joinGame', { playerName, joinToken: joinTokenFor(roomCode) });
       c.markBound();
       if (result?.gameState) setGame(result.gameState);
       const finalSession = { ...nextSession, playerId: result.playerId, secret: result.secret };
@@ -265,15 +284,54 @@ function App() {
     saveSession(null);
   }, []);
 
-  const handleLeave = useCallback(async () => {
+  /**
+   * Leave the current room. In the lobby the seat is given up on the server
+   * (no ghost seat); once the game has started the seat stays and can be
+   * rejoined from the home screen (F04).
+   */
+  const performLeave = useCallback(async () => {
     clearRetry();
     setBindTrouble(false);
-    if (session?.roomCode) await clearActiveGame(session.roomCode);
-    await leaveRoom(session?.roomCode);
+    const s = sessionRef.current;
+    const phase = useGameStore.getState().game?.phase;
+    if (s?.roomCode && s.playerId && phase === 'waiting') {
+      try { await clientRef.current?.call('leaveGame'); } catch { /* best effort */ }
+      forgetRecentRoom(s.roomCode).catch(() => {});
+    }
+    if (s?.roomCode) await clearActiveGame(s.roomCode);
+    await leaveRoom(s?.roomCode);
     setSession(null);
     saveSession(null);
     useGameStore.getState().reset();
-  }, [session]);
+  }, []);
+
+  // Leave buttons ask first; a finished game needs no confirmation.
+  const [leavePrompt, setLeavePrompt] = useState(null); // null | 'lobby' | 'game'
+  const requestLeave = useCallback(() => {
+    const g = useGameStore.getState().game;
+    const s = sessionRef.current;
+    if (!g || g.phase === 'finished' || s?.spectator) return performLeave();
+    setLeavePrompt(g.phase === 'waiting' ? 'lobby' : 'game');
+  }, [performLeave]);
+  const handleLeave = requestLeave;
+
+  // Home screen "Your games": seats this phone can rejoin.
+  const [recentGames, setRecentGames] = useState([]);
+  useEffect(() => {
+    if (session?.roomCode) return;
+    let cancelled = false;
+    getRecentRooms()
+      .then((rows) => { if (!cancelled) setRecentGames(rows.filter((r) => r.playerId && r.secret)); })
+      .catch(() => {});
+    return () => { cancelled = true; };
+  }, [session?.roomCode]);
+
+  const handleRejoin = useCallback((entry) => {
+    setError(null);
+    const s = { roomCode: entry.code, playerId: entry.playerId, secret: entry.secret, name: entry.name };
+    setSession(s);
+    saveSession(s);
+  }, []);
 
   const handleCopy = useCallback(async () => {
     if (!session?.roomCode) return;
@@ -334,6 +392,13 @@ function App() {
           busy={busy}
         />
       ) : null}
+      {leavePrompt ? (
+        <LeavePrompt
+          kind={leavePrompt}
+          onStay={() => setLeavePrompt(null)}
+          onLeave={async () => { setLeavePrompt(null); await performLeave(); }}
+        />
+      ) : null}
       {createPortal(<PWAInstallHint />, document.body)}
       <NotificationsOverlay items={notifications} />
     </>
@@ -349,6 +414,8 @@ function App() {
           error={error}
           onCreate={handleCreate}
           onJoin={handleJoin}
+          recentGames={recentGames}
+          onRejoin={handleRejoin}
         />
         {overlays}
       </>
@@ -419,6 +486,44 @@ function SpectatePrompt({ name, onSpectate, onCancel, busy }) {
             disabled={busy}
             className="rounded-xl bg-primary px-5 py-2 text-sm font-extrabold text-on-primary shadow-ambient disabled:opacity-40"
           >{busy ? 'Joining…' : `Watch as ${name || 'spectator'}`}</button>
+        </div>
+      </div>
+    </div>,
+    document.body
+  );
+}
+
+function LeavePrompt({ kind, onStay, onLeave }) {
+  const inLobby = kind === 'lobby';
+  return createPortal(
+    <div className="fixed inset-0 z-50 flex items-end justify-center bg-on-surface/50 px-4 pb-[max(16px,env(safe-area-inset-bottom))] sm:items-center">
+      <div
+        role="alertdialog"
+        aria-modal="true"
+        aria-labelledby="leave-title"
+        aria-describedby="leave-body"
+        className="w-full max-w-sm rounded-xl bg-surface p-6 shadow-ambient flex flex-col gap-4"
+      >
+        <div>
+          <h2 id="leave-title" className="text-xl font-bold text-on-surface">Leave the game?</h2>
+          <p id="leave-body" className="mt-2 text-sm text-on-surface-variant">
+            {inLobby
+              ? 'You\u2019ll give up your seat in this lobby. You can join again with the code.'
+              : 'Your seat stays and you can rejoin from the home screen. Nobody can play your turns while you\u2019re away.'}
+          </p>
+        </div>
+        <div className="flex justify-end gap-2">
+          <button
+            type="button"
+            onClick={onStay}
+            autoFocus
+            className="min-h-[44px] rounded-xl px-5 text-sm font-bold text-on-surface-variant hover:bg-surface-container"
+          >Stay</button>
+          <button
+            type="button"
+            onClick={onLeave}
+            className="min-h-[44px] rounded-xl bg-secondary px-5 text-sm font-extrabold text-on-secondary shadow-ambient"
+          >Leave game</button>
         </div>
       </div>
     </div>,

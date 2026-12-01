@@ -136,7 +136,11 @@ export const VALIDATORS = {
     isExtended: optionalBool(p.isExtended, 'isExtended', false),
     enableSpecialBuild: optionalBool(p.enableSpecialBuild, 'enableSpecialBuild', true),
   }),
-  joinGame: (p) => ({ playerName: name(p.playerName) }),
+  joinGame: (p) => ({
+    playerName: name(p.playerName),
+    joinToken: p.joinToken === undefined || p.joinToken === null ? undefined : playerId(p.joinToken, 'Join token'),
+  }),
+  leaveGame: NO_PAYLOAD,
   joinAsSpectator: (p) => ({ playerName: name(p.playerName) }),
   reconnect: (p) => ({
     playerId: playerId(p.playerId),

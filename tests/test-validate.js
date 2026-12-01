@@ -62,7 +62,7 @@ logSection('COVERAGE — every server handler has a validator');
     'startGame', 'shuffleBoard', 'rollDice', 'discardCards', 'moveRobber',
     'placeSettlement', 'placeRoad', 'upgradeToCity', 'buyDevCard', 'playDevCard',
     'yearOfPlentyPick', 'bankTrade', 'proposeTrade', 'respondToTrade', 'cancelTrade',
-    'endTurn', 'endSpecialBuild', 'getPlayersOnHex', 'chatMessage', 'ping',
+    'endTurn', 'endSpecialBuild', 'getPlayersOnHex', 'chatMessage', 'ping', 'leaveGame',
   ];
   for (const h of handlers) assert(typeof VALIDATORS[h] === 'function', `validator exists for ${h}`);
   rejects('advanceSetup', {}, 'removed advanceSetup type is unknown', 'Unknown message type: advanceSetup');
@@ -89,6 +89,9 @@ logSection('TEXT — names and chat');
   rejects('createGame', { playerName: 'A', isExtended: 'yes' }, 'string isExtended rejected');
   accepts('createGame', { playerName: 'A', isExtended: true, enableSpecialBuild: false }, 'explicit booleans accepted');
   accepts('joinAsSpectator', { playerName: 'Sam' }, 'spectator name accepted');
+  const jt = accepts('joinGame', { playerName: 'Ann', joinToken: UUID }, 'join with a uuid join token');
+  assert(jt.joinToken === UUID, 'join token passed through');
+  rejects('joinGame', { playerName: 'Ann', joinToken: 'x' }, 'non-uuid join token rejected');
 
   log('\n--- chat ---', 'magenta');
   accepts('chatMessage', { message: 'gg' }, 'short message accepted');
