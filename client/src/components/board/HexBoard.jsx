@@ -111,20 +111,22 @@ export function HexBoard({ game, playerId, highlights, pending, onVertexClick, o
         ))}
       </g>
 
-      {/* GROUP-C: number tokens above tiles but below buildings */}
-      <g>
+      {/* GROUP-C: number tokens above tiles but below buildings. Decorative
+          for input: taps pass through to the hex underneath, so tapping the
+          number in robber mode selects the hex (F23/U08). */}
+      <g pointerEvents="none">
         {hexes.map((h) => (h.number ? <NumberToken key={`n_${h.q}_${h.r}`} hex={h} /> : null))}
       </g>
 
       {/* GROUP-C2: port markers (rendered above tiles, below buildings). */}
       {Array.isArray(game.ports) ? (
-        <g>
+        <g pointerEvents="none">
           {game.ports.map((p, idx) => <PortMarker key={`port_${idx}`} port={p} hexes={game.hexes} />)}
         </g>
       ) : null}
 
       {/* GROUP-D: robber */}
-      {robberHex ? <Robber hex={robberHex} /> : null}
+      {robberHex ? <g pointerEvents="none"><Robber hex={robberHex} /></g> : null}
 
       {/* GROUP-E: settlements + cities */}
       <g>
@@ -246,7 +248,7 @@ const HexTile = memo(function HexTile({ hex, hKey, highlighted, isRobber, onClic
   const center = hexToPixel(hex.q, hex.r, HEX.SIZE);
 
   return (
-    <g onClick={handleClick} style={{ cursor: onClick ? 'pointer' : 'default' }}>
+    <g data-hex={hKey} onClick={handleClick} style={{ cursor: onClick ? 'pointer' : 'default' }}>
       {/* Painted Wilderbound tile (background + motif), clipped to the
           pointy-top hex via TerrainTileDefs. Replaces the old solid
           polygon + silhouette combo. */}

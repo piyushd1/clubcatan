@@ -399,7 +399,9 @@ function App() {
           onLeave={async () => { setLeavePrompt(null); await performLeave(); }}
         />
       ) : null}
-      {createPortal(<PWAInstallHint />, document.body)}
+      {/* Only outside a game: it covered buttons on the board, and an iOS
+          install mid-game starts a fresh app with none of this tab's storage. */}
+      {!session?.roomCode ? createPortal(<PWAInstallHint />, document.body) : null}
       <NotificationsOverlay items={notifications} />
     </>
   );

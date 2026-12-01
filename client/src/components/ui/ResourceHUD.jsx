@@ -18,13 +18,13 @@ export const ResourceHUD = forwardRef(function ResourceHUD(
   // Compact HUD: all 5 resource chips fit a 360px viewport with no h-scroll.
   // Kids render a tight icon + 3-letter label + bold count — see HudResourceChip.
   const classes = [
-    'fixed left-1/2 -translate-x-1/2 z-40',
+    'fixed left-1/2 -translate-x-1/2 z-40 pointer-events-none',
     'bottom-[calc(env(safe-area-inset-bottom,0px)+88px)]',
     'flex items-center gap-1 px-2 py-1.5 rounded-full',
     'bg-surface/70 backdrop-blur-xl',
     'supports-[not(backdrop-filter:blur(0))]:bg-surface/95',
     'shadow-ambient ring-1 ring-outline-variant/20',
-    'max-w-[calc(100vw-16px)]',
+    'max-w-[calc(100vw-16px-env(safe-area-inset-left)-env(safe-area-inset-right))]',
     className,
   ].join(' ');
 

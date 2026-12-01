@@ -72,6 +72,45 @@ export class App {
     }
   }
 
+  /**
+   * Create a game with two bots, play setup, and play on until the browser
+   * seat owes a roll. Declines bot trade offers on the way.
+   */
+  async startAndPlayToRoll(table, session) {
+    table.uiPlayerId = session.playerId;
+    await table.addBots(2);
+    await this.tapStart();
+    await waitFor(() => table.view?.phase === 'setup');
+    await this.playSetup(table);
+    expect(table.view.phase).toBe('playing');
+    for (let guard = 0; guard < 30 && table.uiObligation() !== 'roll'; guard++) {
+      if (table.uiObligation() === 'trade-response') {
+        await this.page.getByRole('button', { name: 'Decline' }).tap();
+        await waitFor(() => table.uiObligation() !== 'trade-response', 5000);
+      } else {
+        await table.runBotsUntilUi({ timeoutMs: 30_000 });
+      }
+    }
+    expect(table.uiObligation()).toBe('roll');
+  }
+
+  /**
+   * What a tap at the centre of `locator` would hit, after scrolling it into
+   * view. Returns a short "tag text" description of the topmost element.
+   */
+  async hitAtCentre(locator) {
+    await locator.scrollIntoViewIfNeeded();
+    const box = await locator.boundingBox();
+    if (!box) throw new Error('hitAtCentre: element has no box');
+    const x = box.x + box.width / 2;
+    const y = box.y + box.height / 2;
+    const hit = await this.page.evaluate(([px, py]) => {
+      const el = document.elementFromPoint(px, py);
+      return el ? `${el.tagName.toLowerCase()} ${(el.textContent || '').trim().slice(0, 30)}` : 'nothing';
+    }, [x, y]);
+    return { x, y, hit };
+  }
+
   /** Close the page's game socket(s) from the client side, like a Wi-Fi blip. */
   async dropSocket() {
     const live = this.sockets.splice(0);

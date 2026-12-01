@@ -9,7 +9,7 @@
 import { vertexPixel, edgeEndpoints, hexToPixel, parseVertexKey, parseEdgeKey, HEX } from '../../../client/src/lib/hex-math.js';
 
 /** SVG user-space point → viewport CSS px, scrolling the board into view first. */
-async function toScreen(page, ux, uy) {
+export async function toScreen(page, ux, uy) {
   return page.evaluate(
     ({ ux, uy }) => {
       const svg = document.querySelector('svg[aria-label="Catan board"]');
@@ -66,8 +66,20 @@ export async function tapEdge(page, eKey) {
  * people do); 'body' taps the open terrain between token and edge.
  */
 export async function tapHex(page, hKey, where = 'token') {
+  return tapAt(page, await hexPoint(page, hKey, where));
+}
+
+/** On-screen point of a hex's token ('token') or open terrain ('body'). */
+export async function hexPoint(page, hKey, where = 'token') {
   const [q, r] = hKey.split(',').map(Number);
   const c = hexToPixel(q, r, HEX.SIZE);
   const dy = where === 'token' ? 0 : HEX.SIZE * 0.6;
-  return tapAt(page, await toScreen(page, c.x, c.y + dy));
+  return toScreen(page, c.x, c.y + dy);
+}
+
+/** On-screen point of a corner (vertex key). */
+export async function vertexPoint(page, vKey) {
+  const v = parseVertexKey(vKey);
+  const p = vertexPixel(v.q, v.r, v.dir, HEX.SIZE);
+  return toScreen(page, p.x, p.y);
 }

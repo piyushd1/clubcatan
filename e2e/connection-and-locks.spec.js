@@ -38,33 +38,10 @@ test('offline: the pill appears, the board ignores taps, and it recovers', async
 test('a double tap on Roll does not end the turn', async ({ page, app, tableFor }) => {
   const session = await app.createGame();
   const table = tableFor(session.roomCode);
-  table.uiPlayerId = session.playerId;
-  await table.addBots(2);
-  await app.tapStart();
-  await waitFor(() => table.view?.phase === 'setup');
-  await app.playSetup(table);
-  expect(table.view.phase).toBe('playing');
-
-  // Play until it is our turn to roll; decline any bot trade offers on the way.
-  for (let guard = 0; guard < 30 && table.uiObligation() !== 'roll'; guard++) {
-    if (table.uiObligation() === 'trade-response') {
-      await page.getByRole('button', { name: 'Decline' }).tap();
-      await waitFor(() => table.uiObligation() !== 'trade-response', 5000);
-    } else {
-      await table.runBotsUntilUi({ timeoutMs: 30_000 });
-    }
-  }
-  expect(table.uiObligation()).toBe('roll');
+  await app.startAndPlayToRoll(table, session);
   const roll = page.getByRole('button', { name: /Roll the Dice/ });
   await expect(roll).toBeVisible();
-  const box = await roll.boundingBox();
-  if (!box) throw new Error('Roll button has no box');
-  const x = box.x + box.width / 2;
-  const y = box.y + box.height / 2;
-  const hit = await page.evaluate(([px, py]) => {
-    const el = document.elementFromPoint(px, py);
-    return el ? `${el.tagName.toLowerCase()} ${(el.textContent || '').trim().slice(0, 30)}` : 'nothing';
-  }, [x, y]);
+  const { x, y, hit } = await app.hitAtCentre(roll);
   expect(hit, 'nothing may cover the Roll button (F24/U27)').toMatch(/Roll the Dice/);
   // Two quick taps on the same spot: End Turn appears there right after Roll.
   await page.touchscreen.tap(x, y);

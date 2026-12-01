@@ -99,6 +99,23 @@ export function Board({ roomCode, playerId, client, onLeave, spectator = false, 
 
   const isRobberTurn = phase === 'playing' && isMyTurn && turnPhase === 'robber';
 
+  // Corners and sides take taps only when a placement is possible: setup, or
+  // the main phase after rolling. A stray tap during 'roll' used to create a
+  // pending build that hid the Roll button (F40/U01).
+  const canPlaceNow = isMyTurn && (phase === 'setup' || (phase === 'playing' && turnPhase === 'main'));
+
+  // Robber mode: every hex except the robber's is a target, so show them.
+  const robberHighlights = useMemo(() => {
+    if (!isRobberTurn || !game?.hexes) return undefined;
+    const hexes = {};
+    for (const k of Object.keys(game.hexes)) if (k !== game.robber) hexes[k] = true;
+    return { hexes };
+  }, [isRobberTurn, game?.hexes, game?.robber]);
+
+  // The board opens at the top. The scroll position used to carry over from
+  // the lobby, hiding the top row of hexes under the header (U27).
+  useEffect(() => { window.scrollTo(0, 0); }, []);
+
   // Clear pending placements whenever turn ownership or phase flips so a
   // pending ghost doesn't leak into someone else's turn after end-turn.
   useEffect(() => {
@@ -336,7 +353,7 @@ export function Board({ roomCode, playerId, client, onLeave, spectator = false, 
   const winner = phase === 'finished' ? findWinner(players, game?.winner) : null;
 
   return (
-    <main className="relative min-h-dvh bg-surface pb-[calc(88px+env(safe-area-inset-bottom))]" style={{ touchAction: 'pan-y' }}>
+    <main className="relative min-h-dvh bg-surface pb-[calc(88px+env(safe-area-inset-bottom))] pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)]" style={{ touchAction: 'pan-y' }}>
       <ConnectionPill online={online} />
       {/* Sticky header — backdrop-blur moved to an inner span (iOS Safari
           routing bug on blur-filter containers could swallow touches). */}
@@ -370,9 +387,10 @@ export function Board({ roomCode, playerId, client, onLeave, spectator = false, 
               game={game}
               playerId={playerId}
               pending={pendingForBoard}
-              onVertexClick={isMyTurn && turnPhase !== 'robber' && turnPhase !== 'discard' ? onVertexClick : undefined}
-              onEdgeClick={isMyTurn && turnPhase !== 'robber' && turnPhase !== 'discard' ? onEdgeClick : undefined}
+              onVertexClick={canPlaceNow ? onVertexClick : undefined}
+              onEdgeClick={canPlaceNow ? onEdgeClick : undefined}
               onHexClick={isRobberTurn ? onHexClick : undefined}
+              highlights={robberHighlights}
             />
           </div>
         ) : (
@@ -380,7 +398,10 @@ export function Board({ roomCode, playerId, client, onLeave, spectator = false, 
         )}
       </section>
 
-      <section className="relative z-20 px-4 pb-20">
+      {/* Bottom padding clears the fixed HUD (40 px) and nav (88 px) plus a
+          gap, so the turn card's button is never underneath them (F24). The
+          fixed-height game shell in Phase 3 replaces this. */}
+      <section className="relative z-20 px-4 pb-[calc(136px+env(safe-area-inset-bottom))]">
         <TurnCard
           phase={phase}
           turnPhase={turnPhase}
