@@ -118,7 +118,10 @@ logSection('KEYS — hex, vertex, edge, player ids');
   accepts('upgradeToCity', { vertexKey: 'v_1_1_2' }, 'city vertex key');
   accepts('getPlayersOnHex', { hexKey: '1,-1' }, 'query hex key');
 
-  accepts('reconnect', { playerId: UUID }, 'uuid player id');
+  accepts('reconnect', { playerId: UUID }, 'uuid player id (legacy seat without a secret)');
+  const withSecret = accepts('reconnect', { playerId: UUID, secret: UUID }, 'uuid player id + uuid secret');
+  assert(withSecret.secret === UUID, 'secret passed through');
+  rejects('reconnect', { playerId: UUID, secret: 'guess' }, 'non-uuid secret rejected');
   rejects('reconnect', { playerId: 'nope' }, 'non-uuid player id rejected');
   rejects('reconnect', {}, 'missing player id rejected');
   const mv = accepts('moveRobber', { hexKey: '0,0', stealFromPlayerId: null }, 'null steal target accepted');

@@ -138,7 +138,12 @@ export const VALIDATORS = {
   }),
   joinGame: (p) => ({ playerName: name(p.playerName) }),
   joinAsSpectator: (p) => ({ playerName: name(p.playerName) }),
-  reconnect: (p) => ({ playerId: playerId(p.playerId) }),
+  reconnect: (p) => ({
+    playerId: playerId(p.playerId),
+    // Optional only for seats created before secrets existed (the server
+    // mints one on that first reconnect). Everyone else must send it.
+    secret: p.secret === undefined || p.secret === null ? undefined : playerId(p.secret, 'Seat secret'),
+  }),
 
   // game flow
   startGame: NO_PAYLOAD,

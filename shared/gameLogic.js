@@ -862,6 +862,9 @@ export function createGame(gameId, hostPlayer, isExtended = false, enableSpecial
     ports, // Port locations and types
     players: [{
       id: hostPlayer.id,
+      // Server-only reconnect credential. Never leaves the server: views are
+      // built by publicPlayer(), which copies fields explicitly.
+      secret: hostPlayer.secret ?? null,
       name: hostPlayer.name,
       color: PLAYER_COLORS[0],
       turnOrder: null, // Will be set when game starts
@@ -911,6 +914,7 @@ export function addPlayer(game, player) {
   
   game.players.push({
     id: player.id,
+    secret: player.secret ?? null, // server-only, see publicPlayer()
     name: player.name,
     color: PLAYER_COLORS[game.players.length],
     turnOrder: null, // Will be set when game starts
@@ -2479,23 +2483,42 @@ export function getPlayerView(game, playerId) {
   
   return {
     ...game,
-    players: game.players.map((p, idx) => ({
-      ...p,
-      // After game over, show everyone's dev cards; during game, only show own cards
-      developmentCards: isGameOver || idx === playerIndex ? p.developmentCards : p.developmentCards.length,
-      newDevCards: isGameOver || idx === playerIndex ? p.newDevCards : p.newDevCards.length,
-      // After game over, show everyone's resources; during game, only show own resources
-      resources: isGameOver || idx === playerIndex ? p.resources : Object.values(p.resources).reduce((a, b) => a + b, 0),
-      // After game over, show everyone's hidden VP; during game, only show own
-      // (Note: hidden VPs should already be moved to victoryPoints when game ends, 
-      // but this is a safety check)
-      hiddenVictoryPoints: isGameOver || idx === playerIndex ? p.hiddenVictoryPoints : 0
-    })),
+    players: game.players.map((p, idx) => publicPlayer(p, isGameOver || idx === playerIndex)),
     devCardDeck: game.devCardDeck.length,
     myIndex: playerIndex,
     myPorts: getPlayerPorts(game, playerIndex),
     tradeRatios,
     hasRolledThisTurn: game.hasRolledThisTurn
+  };
+}
+
+/**
+ * The public shape of a player, built field by field. Never spread the stored
+ * player object into a view: it carries the per-seat reconnect `secret` (and
+ * may carry other server-only fields later), which must not reach any client.
+ *
+ * `revealed` is true for the viewer's own seat and for everyone once the game
+ * is over; otherwise hands, dev cards and hidden VP collapse to counts.
+ */
+function publicPlayer(p, revealed) {
+  return {
+    id: p.id,
+    name: p.name,
+    color: p.color,
+    turnOrder: p.turnOrder,
+    resources: revealed ? p.resources : Object.values(p.resources).reduce((a, b) => a + b, 0),
+    developmentCards: revealed ? p.developmentCards : p.developmentCards.length,
+    newDevCards: revealed ? p.newDevCards : p.newDevCards.length,
+    knightsPlayed: p.knightsPlayed,
+    victoryPoints: p.victoryPoints,
+    hiddenVictoryPoints: revealed ? p.hiddenVictoryPoints : 0,
+    settlements: p.settlements,
+    cities: p.cities,
+    roads: p.roads,
+    hasLongestRoad: p.hasLongestRoad,
+    hasLargestArmy: p.hasLargestArmy,
+    roadLength: p.roadLength,
+    connected: p.connected,
   };
 }
 

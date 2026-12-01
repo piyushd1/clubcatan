@@ -250,9 +250,10 @@ const HANDLERS = {
   async createGame(conn, { playerName, isExtended = false, enableSpecialBuild = true }, ackId) {
     if (this.game) return this.ack(conn, ackId, false, 'A game already exists in this room');
     const playerId = crypto.randomUUID();
+    const secret = crypto.randomUUID();
     this.game = GameLogic.createGame(
       this.name,
-      { id: playerId, name: playerName },
+      { id: playerId, name: playerName, secret },
       isExtended,
       enableSpecialBuild
     );
@@ -262,6 +263,7 @@ const HANDLERS = {
     this.ack(conn, ackId, true, {
       gameCode: this.name,
       playerId,
+      secret,
       gameState: GameLogic.getPlayerView(this.game, playerId),
     });
   },
@@ -270,7 +272,8 @@ const HANDLERS = {
     const game = this.requireGame(conn, ackId);
     if (!game) return;
     const playerId = crypto.randomUUID();
-    const result = GameLogic.addPlayer(game, { id: playerId, name: playerName });
+    const secret = crypto.randomUUID();
+    const result = GameLogic.addPlayer(game, { id: playerId, name: playerName, secret });
     if (!result.success) {
       // Signal to the client that spectating is a possibility when a join is
       // rejected because the game has already started. The client shows a
@@ -283,6 +286,7 @@ const HANDLERS = {
     this.ack(conn, ackId, true, {
       gameCode: this.name,
       playerId,
+      secret,
       gameState: GameLogic.getPlayerView(game, playerId),
     });
     this.broadcast({ type: 'playerJoined', playerName });
@@ -310,11 +314,23 @@ const HANDLERS = {
     if (!alreadySpectating) this.broadcast({ type: 'spectatorJoined', name: playerName });
   },
 
-  reconnect(conn, { playerId }, ackId) {
+  async reconnect(conn, { playerId, secret }, ackId) {
     const game = this.requireGame(conn, ackId);
     if (!game) return;
     const player = game.players.find((p) => p.id === playerId);
     if (!player) return this.ack(conn, ackId, false, 'Player not found in game');
+    // Player IDs are public (every view carries them), so the seat is guarded
+    // by a per-seat secret handed out once, at create/join.
+    let mintedSecret = null;
+    if (player.secret) {
+      if (secret !== player.secret) return this.ack(conn, ackId, false, 'Invalid seat secret');
+    } else {
+      // Game persisted before secrets existed: the first reconnect claims the
+      // seat and mints its secret; from then on it is required.
+      mintedSecret = crypto.randomUUID();
+      player.secret = mintedSecret;
+      await this.persist();
+    }
     // A stale socket for the same player (phone woke up, old socket not yet
     // closed) loses its binding so it can no longer act for this player.
     for (const other of this.getConnections()) {
@@ -323,7 +339,10 @@ const HANDLERS = {
       }
     }
     this.bindPlayer(conn, playerId);
-    this.ack(conn, ackId, true, { gameState: GameLogic.getPlayerView(game, playerId) });
+    this.ack(conn, ackId, true, {
+      gameState: GameLogic.getPlayerView(game, playerId),
+      ...(mintedSecret ? { secret: mintedSecret } : {}),
+    });
     this.broadcast({ type: 'playerReconnected', playerName: player.name });
   },
 

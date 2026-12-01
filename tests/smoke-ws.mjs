@@ -100,8 +100,14 @@ check('B gameState phase is setup', B.state?.phase === 'setup');
 // Reconnect binds the same player to a new socket
 const C = client('C');
 await C.ready.catch((e) => bail(e.message));
-const re = await C.call('reconnect', { playerId: created.playerId }).catch((e) => bail(`reconnect: ${e.message}`));
-check('reconnect with known playerId returns gameState', re.gameState?.phase === 'setup');
+check('createGame hands out a seat secret', typeof created.secret === 'string' && created.secret.length > 20);
+const noSecret = await rejects(C.call('reconnect', { playerId: created.playerId }));
+check('reconnect without the seat secret rejected', noSecret === 'Invalid seat secret', noSecret);
+const wrongSecret = await rejects(C.call('reconnect', { playerId: created.playerId, secret: joined.secret }));
+check("reconnect with another seat's secret rejected", wrongSecret === 'Invalid seat secret', wrongSecret);
+const re = await C.call('reconnect', { playerId: created.playerId, secret: created.secret }).catch((e) => bail(`reconnect: ${e.message}`));
+check('reconnect with playerId + secret returns gameState', re.gameState?.phase === 'setup');
+check('no view leaks a secret', !JSON.stringify(re.gameState).includes(created.secret) && !JSON.stringify(re.gameState).includes(joined.secret));
 const badRe = await rejects(C.call('reconnect', { playerId: 'nope' }));
 check('reconnect with unknown playerId rejected', !!badRe, badRe);
 
@@ -119,7 +125,7 @@ const intrude = await rejects(intruder.call('placeSettlement', { vertexKey: Obje
 check('out-of-turn setup placement rejected over the wire', intrude === 'Not your turn', intrude);
 // Boundary validation (party/validate.js) — malformed payloads are rejected
 // before the engine sees them, and the game state is unchanged afterwards.
-const stateBefore = JSON.stringify((await C.call('reconnect', { playerId: created.playerId })).gameState);
+const stateBefore = JSON.stringify((await C.call('reconnect', { playerId: created.playerId, secret: created.secret })).gameState);
 const mal = {
   'negative discard': await rejects(C.call('discardCards', { resources: { brick: -1 } })),
   'bogus resource key': await rejects(C.call('yearOfPlentyPick', { resource: 'gold' })),
@@ -128,7 +134,7 @@ const mal = {
   'string accept': await rejects(B.call('respondToTrade', { accept: 'yes' })),
 };
 for (const [label, err] of Object.entries(mal)) check(`${label} rejected`, !!err, err);
-const stateAfter = JSON.stringify((await C.call('reconnect', { playerId: created.playerId })).gameState);
+const stateAfter = JSON.stringify((await C.call('reconnect', { playerId: created.playerId, secret: created.secret })).gameState);
 check('game state unchanged after malformed payloads', stateBefore === stateAfter);
 
 A.ws.send('not json');

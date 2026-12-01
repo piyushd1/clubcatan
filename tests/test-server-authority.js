@@ -125,6 +125,26 @@ function testPhaseGuards() {
     assert(game.hostId === 'A', 'hostId is the creator regardless of seat shuffle');
   }
 
+  log('\n--- Seat secrets never reach a view (F01) ---', 'magenta');
+  {
+    const game = GameLogic.createGame('ROOM', { id: 'A', name: 'Alice', secret: 's-alice' });
+    GameLogic.addPlayer(game, { id: 'B', name: 'Bob', secret: 's-bob' });
+    assert(game.players[0].secret === 's-alice' && game.players[1].secret === 's-bob', 'secrets stored on the server-side player records');
+    for (const viewer of ['A', 'B', '__spectator__']) {
+      const view = JSON.stringify(GameLogic.getPlayerView(game, viewer));
+      assert(!view.includes('s-alice') && !view.includes('s-bob') && !view.includes('"secret"'), `view for ${viewer} carries no secret`);
+    }
+    GameLogic.startGame(game);
+    const view = GameLogic.getPlayerView(game, 'A');
+    const mine = view.players[view.myIndex];
+    const theirs = view.players[1 - view.myIndex];
+    assert(typeof mine.resources === 'object' && typeof theirs.resources === 'number', 'own hand revealed, other hand a count');
+    assert(mine.id && theirs.id, 'player ids stay public (they are not credentials any more)');
+    game.phase = 'finished';
+    const over = JSON.stringify(GameLogic.getPlayerView(game, '__spectator__'));
+    assert(!over.includes('secret'), 'game-over view (everything revealed) still carries no secret');
+  }
+
   log('\n--- Hole 10: every action rejected after the game is finished ---', 'magenta');
   {
     const { game, me, anchor } = playingGame();

@@ -95,6 +95,8 @@ export function checkInvariants(view) {
   view.players.forEach((p, idx) => {
     const isSelf = idx === view.myIndex;
 
+    // Privacy: the per-seat reconnect secret must never appear in any view.
+    if ('secret' in p) bad('privacy-secret', `${p.name} view carries a seat secret`);
     // Privacy: other players' hands must be masked to counts during play.
     if (!isOver && !isSelf) {
       if (typeof p.resources !== 'number') bad('privacy-resources', `${p.name} resources leaked`);

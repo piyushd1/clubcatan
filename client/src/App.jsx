@@ -117,9 +117,16 @@ function App() {
       try {
         const result = asSpectator
           ? await client.call('joinAsSpectator', { playerName: session.name })
-          : await client.call('reconnect', { playerId: session.playerId });
+          : await client.call('reconnect', { playerId: session.playerId, secret: session.secret });
         if (cancelled) return;
         if (result?.gameState) setGame(result.gameState);
+        // A seat from before secrets existed gets one minted on first reconnect.
+        if (result?.secret && !session.secret) {
+          const upgraded = { ...session, secret: result.secret };
+          setSession(upgraded);
+          saveSession(upgraded);
+          upsertRecentRoom({ code: upgraded.roomCode, playerId: upgraded.playerId, secret: upgraded.secret, name: upgraded.name }).catch(() => {});
+        }
       } catch (err) {
         if (cancelled) return;
         // Most common reason: the room expired (7-day idle TTL) or the game
@@ -149,11 +156,11 @@ function App() {
       const c = clientRef.current;
       const result = await c.call('createGame', { playerName, isExtended, enableSpecialBuild });
       if (result?.gameState) setGame(result.gameState);
-      const finalSession = { ...nextSession, playerId: result.playerId };
+      const finalSession = { ...nextSession, playerId: result.playerId, secret: result.secret };
       setSession(finalSession);
       saveSession(finalSession);
       await saveActiveGame(roomCode, result.gameState);
-      await upsertRecentRoom({ code: roomCode, host: playerName });
+      await upsertRecentRoom({ code: roomCode, host: playerName, playerId: result.playerId, secret: result.secret, name: playerName });
     } catch (err) {
       setError(err?.message || 'Could not create expedition');
       await leaveRoom();
@@ -180,11 +187,11 @@ function App() {
       const c = clientRef.current;
       const result = await c.call('joinGame', { playerName });
       if (result?.gameState) setGame(result.gameState);
-      const finalSession = { ...nextSession, playerId: result.playerId };
+      const finalSession = { ...nextSession, playerId: result.playerId, secret: result.secret };
       setSession(finalSession);
       saveSession(finalSession);
       await saveActiveGame(roomCode, result.gameState);
-      await upsertRecentRoom({ code: roomCode });
+      await upsertRecentRoom({ code: roomCode, playerId: result.playerId, secret: result.secret, name: playerName });
     } catch (err) {
       const msg = err?.message || 'Could not join expedition';
       if (msg.startsWith('already_started:')) {
