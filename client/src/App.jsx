@@ -453,6 +453,7 @@ function App() {
           roomCode={session.roomCode}
           playerId={session.playerId}
           client={client}
+          connection={{ status, bound }}
           onLeave={handleLeave}
           spectator={!!session.spectator}
         />

@@ -37,10 +37,39 @@ export class App {
 
   /** Install a WebSocket proxy so specs can drop the game socket on demand. */
   async interceptSockets() {
+    this.blockReconnect = false;
     await this.page.routeWebSocket(/\/parties\/main\//, (ws) => {
+      if (this.blockReconnect) {
+        // Simulate no network: refuse the connection outright.
+        ws.close({ code: 4002, reason: 'e2e offline' }).catch(() => {});
+        return;
+      }
       ws.connectToServer();
       this.sockets.push(ws);
     });
+  }
+
+  /** Go offline: drop the socket and refuse reconnects until goOnline(). */
+  async goOffline() {
+    this.blockReconnect = true;
+    return this.dropSocket();
+  }
+
+  goOnline() {
+    this.blockReconnect = false;
+  }
+
+  /** Bots play setup; the browser seat places its pieces through the UI. */
+  async playSetup(table) {
+    for (let guard = 0; guard < 40 && table.view?.phase === 'setup'; guard++) {
+      if (table.uiObligation() === 'setup') {
+        await expect(this.page.getByText(/Tap a vertex/)).toBeVisible({ timeout: 10_000 });
+        const ok = await this.placeSetupViaUi(table);
+        if (!ok) throw new Error('setup placement via UI failed');
+      } else {
+        await table.runBotsUntilUi({ timeoutMs: 15_000 });
+      }
+    }
   }
 
   /** Close the page's game socket(s) from the client side, like a Wi-Fi blip. */
