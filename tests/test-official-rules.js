@@ -250,6 +250,33 @@ function testMandatorySteal() {
 }
 
 // ---------------------------------------------------------------------------
+// F18 / F30 5-6 player deck and harbors
+// ---------------------------------------------------------------------------
+function testExtendedComponents() {
+  section('F18 / F30 — 5-6 PLAYER DECK AND HARBORS');
+  const count = (arr) => arr.reduce((m, x) => ({ ...m, [x]: (m[x] ?? 0) + 1 }), {});
+  const ext = GameLogic.createGame('R', { id: 'A', name: 'A' }, true, false);
+  const deck = count(ext.devCardDeck);
+  assert(ext.devCardDeck.length === 34, `5-6 deck has 34 cards (${ext.devCardDeck.length})`);
+  assert(deck.knight === 20, `20 Knights (${deck.knight})`);
+  assert(deck.victoryPoint === 5, '5 Victory Points');
+  assert(deck.roadBuilding === 3 && deck.yearOfPlenty === 3 && deck.monopoly === 3, '3 each of Road Building, Year of Plenty, Monopoly');
+  const ports = count(ext.ports.map((p) => p.type));
+  assert(ext.ports.length === 11, '11 harbors');
+  assert(ports.GENERIC === 5, `5 generic 3:1 harbors (${ports.GENERIC})`);
+  assert(ports.WOOL === 2, `2 sheep harbors (${ports.WOOL})`);
+  assert(['BRICK', 'LUMBER', 'GRAIN', 'ORE'].every((t) => ports[t] === 1), 'one each for brick, wood, hay and ore');
+  const ports2 = new Set(ext.ports.flatMap((p) => p.vertices));
+  assert(ports2.size === 22 && [...ports2].every((v) => ext.vertices[v]), 'every harbor sits on two real board corners, none shared');
+
+  const base = GameLogic.createGame('R', { id: 'A', name: 'A' }, false, false);
+  const bdeck = count(base.devCardDeck);
+  assert(base.devCardDeck.length === 25 && bdeck.knight === 14 && bdeck.yearOfPlenty === 2, 'base deck unchanged: 25 cards, 14 Knights');
+  const bports = count(base.ports.map((p) => p.type));
+  assert(base.ports.length === 9 && bports.GENERIC === 4, 'base harbors unchanged: 9, 4 generic');
+}
+
+// ---------------------------------------------------------------------------
 // Run
 // ---------------------------------------------------------------------------
 try {
@@ -257,6 +284,7 @@ try {
   testRedNumbers();
   testTradeRules();
   testMandatorySteal();
+  testExtendedComponents();
 } catch (err) {
   console.log(`${C.red}\nTest error: ${err.stack}${C.reset}`);
   failed++;

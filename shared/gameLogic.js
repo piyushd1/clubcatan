@@ -84,6 +84,18 @@ const DEV_CARD_DISTRIBUTION = [
   ...Array(2).fill(DEV_CARDS.MONOPOLY)
 ];
 
+/**
+ * 5-6 player extension deck (34 cards, F18): 20 Knights, 5 Victory Points,
+ * 3 each of Road Building, Year of Plenty and Monopoly.
+ */
+const DEV_CARD_DISTRIBUTION_EXTENDED = [
+  ...Array(20).fill(DEV_CARDS.KNIGHT),
+  ...Array(5).fill(DEV_CARDS.VICTORY_POINT),
+  ...Array(3).fill(DEV_CARDS.ROAD_BUILDING),
+  ...Array(3).fill(DEV_CARDS.YEAR_OF_PLENTY),
+  ...Array(3).fill(DEV_CARDS.MONOPOLY)
+];
+
 /** Player colors: Red, Blue, Orange, Teal, Green, Purple (supports up to 6 players) */
 export const PLAYER_COLORS = ['#e63946', '#457b9d', '#f4a261', '#2a9d8f', '#6a994e', '#9d4edd'];
 
@@ -269,7 +281,8 @@ const PORT_POSITIONS_STANDARD = [
   { vertices: ['v_-2_0_4', 'v_-2_0_5'], type: 'LUMBER' }
 ];
 
-// Extended port positions for 5-6 players (11 ports)
+// Extended port positions for 5-6 players (11 ports, F30): 5 generic 3:1,
+// 2 sheep 2:1, and one 2:1 each for brick, wood, hay and ore.
 const PORT_POSITIONS_EXTENDED = [
   // Top edge ports
   { vertices: ['v_0_-3_0', 'v_0_-3_5'], type: 'GENERIC' },
@@ -285,7 +298,7 @@ const PORT_POSITIONS_EXTENDED = [
   { vertices: ['v_-3_3_3', 'v_-3_3_4'], type: 'LUMBER' },
   // Left edge ports
   { vertices: ['v_-3_2_4', 'v_-3_1_3'], type: 'GENERIC' },
-  { vertices: ['v_-3_0_4', 'v_-3_0_5'], type: 'GENERIC' }
+  { vertices: ['v_-3_0_4', 'v_-3_0_5'], type: 'WOOL' }
 ];
 
 // ============================================================================
@@ -876,10 +889,7 @@ export function createGame(gameId, hostPlayer, isExtended = false, enableSpecial
   const PORT_POSITIONS = isExtended ? PORT_POSITIONS_EXTENDED : PORT_POSITIONS_STANDARD;
   const MAX_PLAYERS = isExtended ? 6 : 4;
   
-  // Extended game has more development cards
-  const devCards = isExtended 
-    ? [...DEV_CARD_DISTRIBUTION, ...DEV_CARD_DISTRIBUTION.slice(0, 9)] // Add 9 more cards (34 total)
-    : [...DEV_CARD_DISTRIBUTION];
+  const devCards = isExtended ? [...DEV_CARD_DISTRIBUTION_EXTENDED] : [...DEV_CARD_DISTRIBUTION];
   
   const { hexes, desertHex } = layOutBoard(HEX_POSITIONS, TERRAIN_DISTRIBUTION, NUMBER_TOKENS);
   
