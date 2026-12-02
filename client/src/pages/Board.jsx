@@ -7,7 +7,7 @@ import { Icons, ResourceIcons } from '../components/ui/icons';
 import { HexBoard } from '../components/board/HexBoard';
 import { TerrainHexBadge } from '../components/board/TerrainSymbol';
 import { isVertexOnEdge } from '../lib/hex-math';
-import { factionBgForSeat, factionForSeat, findWinner, shouldShowTradeDialog } from '../lib/game-ui';
+import { factionBgForSeat, factionForSeat, findWinner, rollSummary, shouldShowTradeDialog } from '../lib/game-ui';
 
 const RESOURCE_ORDER = ['brick', 'lumber', 'wool', 'grain', 'ore'];
 const RESOURCE_TINTS = {
@@ -37,7 +37,6 @@ const RESOURCE_SHORT = {
 
 export function Board({ roomCode, playerId, client, onLeave, spectator = false, connection = { status: 'open', bound: true } }) {
   const game = useGameStore((s) => s.game);
-  const lastRoll = useGameStore((s) => s.lastRoll);
   const pushNotification = useGameStore((s) => s.pushNotification);
   const pendingSteal = useGameStore((s) => s.pendingSteal);
   const clearPendingSteal = useGameStore((s) => s.clearPendingSteal);
@@ -412,7 +411,7 @@ export function Board({ roomCode, playerId, client, onLeave, spectator = false, 
           pendingBuild={pendingBuild}
           hasPending={hasPending}
           currentName={players[currentIndex]?.name}
-          lastRoll={lastRoll}
+          rollLine={rollSummary(game, myIndex)}
           hasRolled={!!game?.hasRolledThisTurn}
           onRoll={rollDice}
           onEndTurn={endTurn}
@@ -563,7 +562,7 @@ function TurnCard({
   pendingBuild,
   hasPending,
   currentName,
-  lastRoll,
+  rollLine,
   hasRolled,
   onRoll,
   onEndTurn,
@@ -625,11 +624,17 @@ function TurnCard({
       {warning ? (
         <p className="text-xs font-semibold text-secondary">{warning}</p>
       ) : null}
-      {lastRoll?.total ? (
-        <p className="text-sm text-on-surface-variant">
-          Last roll: <span className="font-extrabold text-primary">{lastRoll.total}</span>
-        </p>
-      ) : null}
+      {/* This turn's dice, from the game state (survives reloads, never
+          shows last turn's roll). Polite live region: screen readers hear
+          each roll without interrupting. */}
+      <p className="min-h-[1.25rem] text-sm font-semibold text-on-surface-variant" aria-live="polite" data-testid="roll-line">
+        {rollLine?.total != null ? (
+          <>
+            {rollLine.text.slice(0, rollLine.text.lastIndexOf(String(rollLine.total)))}
+            <span className="font-extrabold text-primary">{rollLine.total}</span>
+          </>
+        ) : (rollLine?.text ?? '')}
+      </p>
 
       {/* Confirm + Reset appear whenever there's a pending placement (#7). */}
       {isMyTurn && hasPending ? (

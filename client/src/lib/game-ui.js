@@ -57,3 +57,34 @@ export function shouldShowTradeDialog(tradeOffer, myIndex, playerId) {
   if (playerId && tradeOffer.responses?.[playerId] === 'decline') return false;
   return true;
 }
+
+/**
+ * One line about this turn's dice, read from the game state rather than the
+ * one-off `diceRolled` message, so it survives reloads and reconnects and
+ * never shows last turn's roll on the next player's turn.
+ *
+ * The engine keeps `diceRoll` from the roll until End Turn, so whoever holds
+ * the turn is the one who rolled.
+ *
+ *   "You rolled 3 + 5 = 8"  /  "Cora rolled 3 + 5 = 8"  /  "Roll to start your turn"
+ *
+ * Returns { text, total } (total is null for the "roll to start" prompt, so
+ * the card can bold the number), or null when there's nothing to say: setup,
+ * game over, or another player hasn't rolled yet (the turn card already names
+ * whose turn it is). U12.
+ */
+export function rollSummary(game, myIndex) {
+  if (!game || game.phase !== 'playing') return null;
+  const roll = game.diceRoll;
+  const current = game.currentPlayerIndex;
+  const mine = Number.isInteger(myIndex) && myIndex >= 0 && current === myIndex;
+  if (roll && Number.isFinite(roll.total)) {
+    const dice = Number.isFinite(roll.die1) && Number.isFinite(roll.die2)
+      ? `${roll.die1} + ${roll.die2} = ${roll.total}`
+      : `${roll.total}`;
+    const who = mine ? 'You' : (game.players?.[current]?.name ?? 'Someone');
+    return { text: `${who} rolled ${dice}`, total: roll.total };
+  }
+  if (mine && game.turnPhase === 'roll') return { text: 'Roll to start your turn', total: null };
+  return null;
+}

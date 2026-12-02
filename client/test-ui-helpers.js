@@ -9,6 +9,7 @@ import {
   factionBgForSeat,
   findWinner,
   shouldShowTradeDialog,
+  rollSummary,
 } from './src/lib/game-ui.js';
 import { describeEntryError, isRoomTaken, OFFLINE_HINT } from './src/lib/entry-errors.js';
 
@@ -67,6 +68,24 @@ assert(describeEntryError(new Error('Name is too long')).text === 'Name is too l
 assert(/create/.test(describeEntryError(null, { kind: 'create' }).text), 'empty error on create → generic create message');
 assert(isRoomTaken(new Error('A game already exists in this room')) && !isRoomTaken(new Error('Game is full')), 'room-code clash is detected');
 assert(/offline/i.test(OFFLINE_HINT), 'offline hint mentions being offline');
+
+console.log('\nrollSummary (turn card dice line, U12)');
+const base = { phase: 'playing', currentPlayerIndex: 1, turnPhase: 'main', players: [{ name: 'Tess' }, { name: 'Cora' }, { name: 'Bram' }] };
+const rolled = { ...base, diceRoll: { die1: 3, die2: 5, total: 8 } };
+const line = (g, i) => rollSummary(g, i)?.text ?? null;
+assert(line({ ...rolled, currentPlayerIndex: 0 }, 0) === 'You rolled 3 + 5 = 8', 'my roll names both dice');
+assert(line(rolled, 0) === 'Cora rolled 3 + 5 = 8', "another player's roll names them");
+assert(line(rolled, -1) === 'Cora rolled 3 + 5 = 8', 'spectators see who rolled');
+assert(line({ ...base, currentPlayerIndex: 0, turnPhase: 'roll', diceRoll: null }, 0) === 'Roll to start your turn', 'my turn, not rolled yet');
+assert(line({ ...base, turnPhase: 'roll', diceRoll: null }, 0) === null, "someone else hasn't rolled: nothing (no stale roll)");
+assert(line({ ...rolled, phase: 'setup' }, 0) === null, 'setup: nothing');
+assert(line({ ...rolled, phase: 'finished' }, 0) === null, 'game over: nothing');
+assert(line({ ...base, currentPlayerIndex: 0, turnPhase: 'robber', diceRoll: { die1: 6, die2: 1, total: 7 } }, 0) === 'You rolled 6 + 1 = 7', 'a 7 still reads as a roll in robber phase');
+assert(line({ ...base, diceRoll: { total: 9 } }, 0) === 'Cora rolled 9', 'missing dice faces fall back to the total');
+assert(line({ ...rolled, players: [] }, 0) === 'Someone rolled 3 + 5 = 8', 'unknown roller name is tolerated');
+assert(rollSummary(null, 0) === null, 'no game: nothing');
+assert(rollSummary(rolled, 0).total === 8, 'total is returned for bolding');
+assert(rollSummary({ ...base, currentPlayerIndex: 0, turnPhase: 'roll', diceRoll: null }, 0).total === null, 'the prompt has no total');
 
 console.log(`\n${passed} passed, ${failed} failed\n`);
 process.exit(failed ? 1 : 0);
