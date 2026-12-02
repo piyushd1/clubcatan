@@ -86,6 +86,17 @@ First e2e run: `npx playwright install chromium webkit`. Run one browser with `n
 
 Real-phone checklists for each release are in `docs/verification/`.
 
+## Releases
+
+Each phase ends with a release. The last task of a phase bumps `version` in `package.json` and adds that version's section to [CHANGELOG.md](CHANGELOG.md); CI fails if the section is missing. After the merge deploys and the phone checklist in `docs/verification/` passes, the owner tags the merge commit:
+
+```bash
+git tag -a v1.2.0 <merge commit> -m "ClubCatan 1.2.0"
+git push origin v1.2.0
+```
+
+`.github/workflows/release.yml` checks the tag matches `package.json` and publishes the changelog section as a [GitHub Release](https://github.com/piyushd1/clubcatan/releases). The home screen footer shows the version and commit each phone is running. `node scripts/release-notes.mjs [version]` prints a release's notes.
+
 ## Deploy
 
 Pushing to `main` deploys to production. `.github/workflows/deploy.yml` builds, runs the unit suites, then runs `wrangler deploy` with two repo secrets: `CLOUDFLARE_API_TOKEN` (Workers edit + DNS edit on the zone) and `CLOUDFLARE_ACCOUNT_ID`. `ci.yml` runs the same build and tests on every branch and PR, plus a `wrangler deploy --dry-run` so a broken config fails before it reaches `main`.

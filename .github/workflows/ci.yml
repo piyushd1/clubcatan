@@ -35,6 +35,9 @@ jobs:
       - name: Run tests (client + game logic)
         run: npm test
 
+      - name: CHANGELOG has notes for the package.json version
+        run: node scripts/release-notes.mjs > /dev/null
+
       - name: Validate Worker config and bundle (dry run)
         run: npm run check:wrangler
 
