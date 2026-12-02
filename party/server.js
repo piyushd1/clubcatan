@@ -581,18 +581,6 @@ const HANDLERS = {
     this.ack(conn, ackId, result.success, result.success ? result : result.error);
   },
 
-  async yearOfPlentyPick(conn, { resource }, ackId) {
-    const playerId = this.requirePlayer(conn, ackId);
-    const game = this.requireGame(conn, ackId);
-    if (!playerId || !game) return;
-    const result = GameLogic.yearOfPlentyPick(game, playerId, resource);
-    if (result.success) {
-      await this.persist();
-      this.broadcastGameState();
-    }
-    this.ack(conn, ackId, result.success, result.success ? result : result.error);
-  },
-
   // --------------------------------------------------------------------------
   // TRADING
   // --------------------------------------------------------------------------

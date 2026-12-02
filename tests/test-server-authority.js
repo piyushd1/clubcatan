@@ -181,7 +181,6 @@ function testPhaseGuards() {
       upgradeToCity: GameLogic.upgradeToCity(game, me.id, anchor),
       buyDevCard: GameLogic.buyDevCard(game, me.id),
       playDevCard: GameLogic.playDevCard(game, me.id, 'knight'),
-      yearOfPlentyPick: GameLogic.yearOfPlentyPick(game, me.id, 'ore'),
       bankTrade: GameLogic.bankTrade(game, me.id, 'brick', 4, 'ore'),
       proposeTrade: GameLogic.proposeTrade(game, me.id, { brick: 1 }, { ore: 1 }),
       respondToTrade: GameLogic.respondToTrade(game, other(game).id, true),
@@ -431,15 +430,15 @@ function testPayloadValidation() {
     assert(r.voided === true && snapshot(game) === before, 'engine reports voided and leaves the game untouched (server clears it, F08)');
   }
 
-  log('\n--- Hole 7: Year of Plenty with a bogus resource ---', 'magenta');
+  log('\n--- Hole 7: Year of Plenty with a bogus resource keeps the card ---', 'magenta');
   {
     const { game, me } = playingGame();
-    game.yearOfPlentyPicks = 2;
-    const r = GameLogic.yearOfPlentyPick(game, me.id, 'gold');
-    assert(!r.success && r.error === 'Invalid resource: gold', 'bogus pick rejected');
+    me.developmentCards = ['yearOfPlenty'];
+    const r = GameLogic.playDevCard(game, me.id, 'yearOfPlenty', { resources: ['ore', 'gold'] });
+    assert(!r.success && r.error === 'Pick two resources', 'bogus pick rejected');
     assert(!('gold' in me.resources) && !Number.isNaN(total(me)), 'resource map not polluted');
-    assert(game.yearOfPlentyPicks === 2, 'pick not consumed');
-    assert(GameLogic.yearOfPlentyPick(game, me.id, 'ore').success && me.resources.ore === 1, 'valid pick works');
+    assert(me.developmentCards.includes('yearOfPlenty'), 'card not consumed');
+    assert(GameLogic.playDevCard(game, me.id, 'yearOfPlenty', { resources: ['ore', 'ore'] }).success && me.resources.ore === 2, 'valid picks work');
   }
 
   log('\n--- Hole 8: Monopoly with a bogus resource keeps the card ---', 'magenta');

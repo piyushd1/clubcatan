@@ -429,14 +429,9 @@ async function runTests() {
   const yopIndex = nextPlayer.developmentCards.indexOf('yearOfPlenty');
   if (yopIndex >= 0) {
     const brickBefore = nextPlayer.resources.brick;
-    result = GameLogic.playDevCard(game, nextPlayer.id, 'yearOfPlenty', {});
-    assert(result.success, 'Played Year of Plenty');
-    assert(game.yearOfPlentyPicks === 2, 'Year of Plenty picks set to 2');
-
-    result = GameLogic.yearOfPlentyPick(game, nextPlayer.id, 'brick');
-    assert(result.success, 'Picked first resource');
-    result = GameLogic.yearOfPlentyPick(game, nextPlayer.id, 'brick');
-    assert(result.success, 'Picked second resource');
+    game.devCardPlayedThisTurn = false; // a Knight may have been played above
+    result = GameLogic.playDevCard(game, nextPlayer.id, 'yearOfPlenty', { resources: ['brick', 'brick'] });
+    assert(result.success, 'Played Year of Plenty with both picks in one action');
     assert(nextPlayer.resources.brick === brickBefore + 2, 'Received 2 brick');
   }
 

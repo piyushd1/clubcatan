@@ -172,9 +172,13 @@ export const VALIDATORS = {
     const type = cardType(p.cardType);
     const params = {};
     if (type === DEV_CARDS.MONOPOLY) params.resource = resourceKey(p.params?.resource);
+    if (type === DEV_CARDS.YEAR_OF_PLENTY) {
+      const picks = p.params?.resources;
+      if (!Array.isArray(picks) || picks.length !== 2) fail('Pick two resources');
+      params.resources = picks.map(resourceKey);
+    }
     return { cardType: type, params };
   },
-  yearOfPlentyPick: (p) => ({ resource: resourceKey(p.resource) }),
 
   // trading
   bankTrade: (p) => ({

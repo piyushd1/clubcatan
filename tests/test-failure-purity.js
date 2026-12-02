@@ -65,15 +65,14 @@ function probeArgs(r, game, name) {
     case 'bankTrade': return [maybe(pick(r, RES)), maybe(Math.floor(r() * 5)), maybe(pick(r, RES))];
     case 'proposeTrade': return [r() < 0.8 ? randomResMap(r) : g(), r() < 0.8 ? randomResMap(r) : g()];
     case 'respondToTrade': return [r() < 0.5];
-    case 'playDevCard': return [maybe(pick(r, Object.values(G.DEV_CARDS))), { resource: maybe(pick(r, RES)) }];
-    case 'yearOfPlentyPick': return [maybe(pick(r, RES))];
+    case 'playDevCard': return [maybe(pick(r, Object.values(G.DEV_CARDS))), { resource: maybe(pick(r, RES)), resources: [maybe(pick(r, RES)), maybe(pick(r, RES))] }];
     default: return [];
   }
 }
 
 const MUTATORS = [
   'rollDice', 'discardCards', 'moveRobber', 'placeSettlement', 'placeRoad', 'upgradeToCity',
-  'buyDevCard', 'playDevCard', 'yearOfPlentyPick', 'bankTrade', 'proposeTrade', 'respondToTrade',
+  'buyDevCard', 'playDevCard', 'bankTrade', 'proposeTrade', 'respondToTrade',
   'cancelTrade', 'endTurn', 'endSpecialBuild', 'startGame', 'shuffleBoard', 'removePlayer',
 ];
 

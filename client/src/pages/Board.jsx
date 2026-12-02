@@ -477,15 +477,6 @@ export function Board({ roomCode, playerId, client, onLeave, spectator = false, 
         />
       ) : null}
 
-      {isMyTurn && (game?.yearOfPlentyPicks ?? 0) > 0 ? (
-        <YearOfPlentyPicker
-          locked={!online}
-          remaining={game.yearOfPlentyPicks}
-          client={client}
-          pushNotification={pushNotification}
-        />
-      ) : null}
-
       <BottomNav
         active={activeTab}
         onSelect={setActiveTab}
@@ -1371,6 +1362,7 @@ function DevCardBadge({ meta, size = 56 }) {
 function DevCardPanel({ me, game, client, isMyTurn, turnPhase, phase, onClose, pushNotification }) {
   const [busy, setBusy] = useState(false);
   const [monopolyPick, setMonopolyPick] = useState(null); // resource id mid-play
+  const [plentyOpen, setPlentyOpen] = useState(false);
   const tradable = phase === 'playing' && isMyTurn && turnPhase === 'main';
 
   // me.developmentCards may be an array (mine) or a number (opponent view — n/a here).
@@ -1471,6 +1463,7 @@ function DevCardPanel({ me, game, client, isMyTurn, turnPhase, phase, onClose, p
                         <Button size="sm" disabled={!isPlayable || busy}
                           onClick={() => {
                             if (cardType === 'monopoly') setMonopolyPick('__open__');
+                            else if (cardType === 'yearOfPlenty') setPlentyOpen(true);
                             else play(cardType);
                           }}
                         >Play</Button>
@@ -1522,27 +1515,43 @@ function DevCardPanel({ me, game, client, isMyTurn, turnPhase, phase, onClose, p
           onCancel={() => setMonopolyPick(null)}
         />
       ) : null}
+
+      {plentyOpen ? (
+        <YearOfPlentyModal
+          bank={game?.bank}
+          busy={busy}
+          onTake={async (resources) => {
+            await play('yearOfPlenty', { resources });
+            setPlentyOpen(false);
+            onClose();
+          }}
+          onCancel={() => setPlentyOpen(false)}
+        />
+      ) : null}
     </div>,
     document.body
   );
 }
 
-// ---------- Year of Plenty picker (auto-opens) --------------------------
+// ---------- Year of Plenty: choose both cards, then play ---------------
+//
+// One action (F20): the two picks go with the play, so nothing is left
+// pending across the roll or a robber move. A resource the bank can't
+// cover is greyed out.
 
-function YearOfPlentyPicker({ remaining, client, pushNotification, locked = false }) {
-  const [busy, setBusy] = useState(false);
-  const pick = async (resource) => {
-    setBusy(true);
-    try { await client.call('yearOfPlentyPick', { resource }); }
-    catch (err) { pushNotification(friendlyError(err, 'Pick failed')); }
-    finally { setBusy(false); }
-  };
+function YearOfPlentyModal({ bank, busy, onTake, onCancel }) {
+  const [picks, setPicks] = useState([]);
+  const left = (r) => (bank?.[r] ?? 2) - picks.filter((x) => x === r).length;
   return createPortal(
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-on-surface/50 backdrop-blur-sm px-4">
-      <Card tone="surface" className="w-full max-w-sm flex flex-col gap-4">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-on-surface/50 backdrop-blur-sm px-4" onClick={onCancel}>
+      <Card tone="surface" className="w-full max-w-sm flex flex-col gap-4" onClick={(e) => e.stopPropagation()}>
         <div>
           <p className="text-xs font-bold uppercase tracking-[0.2em] text-on-surface/50">Year of Plenty</p>
-          <h2 className="text-lg font-bold text-on-surface mt-1">Take {remaining} more from the bank</h2>
+          <h2 className="text-lg font-bold text-on-surface mt-1">Take any 2 cards from the bank</h2>
+          <p className="text-sm text-on-surface-variant mt-1" aria-live="polite">
+            {picks.length === 0 ? 'Tap a resource. The same one twice is fine.' :
+             `Chosen: ${picks.map((r) => RESOURCE_LABELS[r]).join(' + ')}`}
+          </p>
         </div>
         <div className="grid grid-cols-5 gap-2">
           {RESOURCE_ORDER.map((r) => {
@@ -1551,8 +1560,8 @@ function YearOfPlentyPicker({ remaining, client, pushNotification, locked = fals
               <button
                 key={r}
                 type="button"
-                disabled={busy || locked}
-                onClick={() => pick(r)}
+                disabled={busy || picks.length >= 2 || left(r) <= 0}
+                onClick={() => setPicks((p) => (p.length < 2 ? [...p, r] : p))}
                 className="flex flex-col items-center gap-1 rounded-md bg-surface-high px-2 py-3 text-xs font-bold text-on-surface hover:bg-surface-highest disabled:opacity-40"
               >
                 <span aria-hidden="true" className={HUD_TINTS[r] ?? ''}>{Icon ? <Icon size={18} /> : null}</span>
@@ -1560,6 +1569,14 @@ function YearOfPlentyPicker({ remaining, client, pushNotification, locked = fals
               </button>
             );
           })}
+        </div>
+        <div className="flex justify-end gap-2">
+          <Button variant="tertiary" onClick={picks.length ? () => setPicks([]) : onCancel}>
+            {picks.length ? 'Clear' : 'Cancel'}
+          </Button>
+          <Button disabled={busy || picks.length !== 2} onClick={() => onTake(picks)}>
+            {busy ? 'Taking…' : 'Take them'}
+          </Button>
         </div>
       </Card>
     </div>,

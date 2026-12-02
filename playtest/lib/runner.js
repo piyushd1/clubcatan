@@ -29,7 +29,6 @@ const MUTATING = new Set([
   'upgradeToCity',
   'buyDevCard',
   'playDevCard',
-  'yearOfPlentyPick',
   'bankTrade',
   'proposeTrade',
   'respondToTrade',
@@ -307,7 +306,6 @@ export async function runGame(cfg) {
         view.discardingPlayers,
         view.tradeOffer?.responses ? Object.keys(view.tradeOffer.responses).length : null,
         view.freeRoads,
-        view.yearOfPlentyPicks,
         stats.actions > 0 ? transcript[transcript.length - 1]?.ok : null,
         view.players.map((p) => [p.victoryPoints, typeof p.resources === 'number' ? p.resources : null]),
       ]);
@@ -441,7 +439,7 @@ export async function runGame(cfg) {
           if (res.ok) stats.turns++;
           continue;
         }
-        const expectLegal = !['proposeTrade', 'buyDevCard', 'playDevCard', 'yearOfPlentyPick'].includes(action.type);
+        const expectLegal = !['proposeTrade', 'buyDevCard', 'playDevCard'].includes(action.type);
         const res = await act(bot, action.type, action.payload, { expectLegal });
         if (res.ok) {
           if (action.type === 'bankTrade') stats.bankTrades++;

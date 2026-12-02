@@ -959,7 +959,6 @@ export function createGame(gameId, hostPlayer, isExtended = false, enableSpecial
     tradeOffer: null,
     discardingPlayers: [],
     freeRoads: 0, // For road building card
-    yearOfPlentyPicks: 0, // For year of plenty card
     devCardPlayedThisTurn: false, // Can only play one dev card per turn
     hasRolledThisTurn: false // Track if dice have been rolled (for dev card + robber flow)
   };
@@ -1793,6 +1792,23 @@ export function playDevCard(game, playerId, cardType, params = {}) {
   if (cardType === DEV_CARDS.MONOPOLY && !isResourceKey(params?.resource)) {
     return { success: false, error: 'Must specify a valid resource' };
   }
+  // Year of Plenty is one action (F20): both picks come with the play, and
+  // the bank must hold them, so nothing is left hanging across phases.
+  let plenty = null;
+  if (cardType === DEV_CARDS.YEAR_OF_PLENTY) {
+    const picks = params?.resources;
+    if (!Array.isArray(picks) || picks.length !== 2 || !picks.every(isResourceKey)) {
+      return { success: false, error: 'Pick two resources' };
+    }
+    const bank = bankCounts(game);
+    for (const r of RESOURCE_KEYS) {
+      const want = picks.filter((x) => x === r).length;
+      if (want > bank[r]) {
+        return { success: false, error: `The bank has only ${bank[r]} ${r}` };
+      }
+    }
+    plenty = picks;
+  }
   
   // Remove card
   player.developmentCards.splice(cardIndex, 1);
@@ -1809,7 +1825,7 @@ export function playDevCard(game, playerId, cardType, params = {}) {
       break;
       
     case DEV_CARDS.YEAR_OF_PLENTY:
-      game.yearOfPlentyPicks = 2;
+      for (const r of plenty) player.resources[r]++;
       break;
       
     case DEV_CARDS.MONOPOLY: {
@@ -1828,39 +1844,6 @@ export function playDevCard(game, playerId, cardType, params = {}) {
   
   // Mark that a dev card was played this turn
   game.devCardPlayedThisTurn = true;
-  
-  return { success: true };
-}
-
-/** Year of Plenty card effect - pick 2 free resources from the bank */
-export function yearOfPlentyPick(game, playerId, resource) {
-  const inactive = assertActive(game);
-  if (inactive) return inactive;
-  
-  const playerIndex = game.players.findIndex(p => p.id === playerId);
-  if (playerIndex === -1) {
-    return { success: false, error: 'Player not found' };
-  }
-  
-  if (game.currentPlayerIndex !== playerIndex) {
-    return { success: false, error: 'Not your turn' };
-  }
-  
-  if (game.yearOfPlentyPicks <= 0) {
-    return { success: false, error: 'No year of plenty picks remaining' };
-  }
-  
-  if (!isResourceKey(resource)) {
-    return { success: false, error: `Invalid resource: ${resource}` };
-  }
-  
-  if (bankCounts(game)[resource] < 1) {
-    return { success: false, error: `The bank has no ${resource} left` };
-  }
-  
-  const player = game.players[playerIndex];
-  player.resources[resource]++;
-  game.yearOfPlentyPicks--;
   
   return { success: true };
 }
@@ -2146,7 +2129,6 @@ export function endTurn(game, playerId) {
   // Cancel any pending trade and reset turn-based flags
   game.tradeOffer = null;
   game.freeRoads = 0;
-  game.yearOfPlentyPicks = 0;
   game.devCardPlayedThisTurn = false;
   game.hasRolledThisTurn = false;
   
