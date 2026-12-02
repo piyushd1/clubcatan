@@ -206,8 +206,9 @@ export const VALIDATORS = {
  * here too, so a typo in VALIDATORS can never let a handler run unchecked.
  */
 export function validate(type, payload) {
-  const v = VALIDATORS[type];
-  if (!v) return { ok: false, error: `Unknown message type: ${type}` };
+  // Own keys only (F34), so Object.prototype names are unknown types too.
+  const v = typeof type === 'string' && Object.hasOwn(VALIDATORS, type) ? VALIDATORS[type] : null;
+  if (!v) return { ok: false, error: `Unknown message type: ${String(type)}` };
   const p = payload && typeof payload === 'object' && !Array.isArray(payload) ? payload : {};
   try {
     return { ok: true, payload: v(p) };

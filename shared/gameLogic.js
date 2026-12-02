@@ -1433,7 +1433,7 @@ export function placeSettlement(game, playerId, vKey) {
       return { success: false, error: 'You already placed your settlement — place a road' };
     }
   } else if (!canPlayerBuildNow(game, playerId)) {
-    return { success: false, error: 'Cannot build now' };
+    return notNowError(game, playerId, 'Cannot build now');
   }
   
   const validation = canPlaceSettlement(game, playerId, vKey, isSetup);
@@ -1635,7 +1635,7 @@ export function placeRoad(game, playerId, eKey) {
     if (!isCurrentPlayer(game, playerId)) return { success: false, error: 'Not your turn' };
     if (game.setupTurn?.road) return { success: false, error: 'You already placed your road' };
   } else if (!canPlayerBuildNow(game, playerId)) {
-    return { success: false, error: 'Cannot build now' };
+    return notNowError(game, playerId, 'Cannot build now');
   }
   
   const validation = canPlaceRoad(game, playerId, eKey);
@@ -1683,7 +1683,7 @@ export function upgradeToCity(game, playerId, vKey) {
   
   // Allow building on regular turn or during special building phase
   if (!canPlayerBuildNow(game, playerId)) {
-    return { success: false, error: 'Cannot build now' };
+    return notNowError(game, playerId, 'Cannot build now');
   }
   
   const player = game.players[playerIndex];
@@ -1731,7 +1731,7 @@ export function buyDevCard(game, playerId) {
   
   // Allow buying on regular turn or during special building phase
   if (!canPlayerBuildNow(game, playerId)) {
-    return { success: false, error: 'Cannot buy now' };
+    return notNowError(game, playerId, 'Cannot buy now');
   }
   
   const player = game.players[playerIndex];
@@ -2199,7 +2199,7 @@ export function endSpecialBuild(game, playerId) {
   const playerIndex = game.players.findIndex(p => p.id === playerId);
   
   if (game.specialBuildIndex !== playerIndex) {
-    return { success: false, error: 'Not your turn to special build' };
+    return { success: false, error: 'Not your turn' };
   }
   
   // Move to next player in special building phase
@@ -2246,6 +2246,17 @@ export function canSpecialBuild(game, playerId) {
   if (!game.specialBuildingPhase) return false;
   const playerIndex = game.players.findIndex(p => p.id === playerId);
   return game.specialBuildIndex === playerIndex;
+}
+
+/**
+ * Why a build or purchase is refused (F35): "Not your turn" when it is
+ * someone else's turn (and not your Special Building slot), otherwise the
+ * phase-specific message.
+ */
+function notNowError(game, playerId, phaseMessage) {
+  const idx = game.players.findIndex(p => p.id === playerId);
+  const yours = game.currentPlayerIndex === idx || (game.specialBuildingPhase && game.specialBuildIndex === idx);
+  return { success: false, error: yours ? phaseMessage : 'Not your turn' };
 }
 
 /** Check if a player can currently build (regular turn or special building phase) */

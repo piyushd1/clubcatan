@@ -259,7 +259,7 @@ export async function runGame(cfg) {
           bots.find((b) => b.index !== view.specialBuildIndex),
           'endSpecialBuild',
           {},
-          /Not your turn to special build/,
+          /Not your turn/,
         ],
         inSbp && ['bankTrade during SBP', botBySeat(view.specialBuildIndex), 'bankTrade', { giveResource: 'brick', giveAmount: 4, getResource: 'ore' }, /Not your turn|Cannot trade/],
       ].filter(Boolean);

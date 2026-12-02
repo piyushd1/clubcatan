@@ -239,7 +239,7 @@ function testTurnOwnership() {
     game.edges[GameLogic.getVertexEdges(v)[0]] = { road: true, owner: iIdx };
     Object.assign(intruder.resources, { brick: 1, lumber: 1, wool: 1, grain: 1 });
     const r = GameLogic.placeSettlement(game, intruder.id, v);
-    assert(!r.success && r.error === 'Cannot build now', 'out-of-turn settlement rejected');
+    assert(!r.success && r.error === 'Not your turn', 'out-of-turn settlement rejected with "Not your turn" (F35)');
     assert(total(intruder) === 4, 'resources not deducted');
   }
 
@@ -252,7 +252,7 @@ function testTurnOwnership() {
     game.vertices[v] = { building: 'settlement', owner: iIdx };
     Object.assign(intruder.resources, { brick: 1, lumber: 1 });
     const r1 = GameLogic.placeRoad(game, intruder.id, GameLogic.getVertexEdges(v)[0]);
-    assert(!r1.success && r1.error === 'Cannot build now', 'out-of-turn road rejected');
+    assert(!r1.success && r1.error === 'Not your turn', 'out-of-turn road rejected with "Not your turn" (F35)');
 
     // Current player, but before rolling: also not allowed.
     const me = current(game);

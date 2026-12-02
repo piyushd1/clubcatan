@@ -67,6 +67,11 @@ logSection('COVERAGE — every server handler has a validator');
   for (const h of handlers) assert(typeof VALIDATORS[h] === 'function', `validator exists for ${h}`);
   rejects('advanceSetup', {}, 'removed advanceSetup type is unknown', 'Unknown message type: advanceSetup');
   rejects('hackTheGibson', {}, 'unknown type rejected', 'Unknown message type: hackTheGibson');
+  // F34: Object.prototype names are not message types.
+  for (const t of ['toString', 'constructor', '__proto__', 'hasOwnProperty', 'valueOf']) {
+    rejects(t, {}, `"${t}" is an unknown type`, `Unknown message type: ${t}`);
+  }
+  rejects(42, {}, 'a non-string type is unknown', 'Unknown message type: 42');
 }
 
 logSection('TEXT — names and chat');

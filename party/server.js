@@ -106,8 +106,10 @@ export class ClubCatanServer extends Server {
       return this.sendTo(sender, { type: 'error', message: 'Invalid JSON' });
     }
     const { type, ackId, payload } = msg || {};
-    const handler = HANDLERS[type];
-    if (!handler) return this.ack(sender, ackId, false, `Unknown message type: ${type}`);
+    // Own keys only (F34): 'toString', 'constructor', '__proto__' and other
+    // Object.prototype names are unknown types, answered like any other.
+    const handler = typeof type === 'string' && Object.hasOwn(HANDLERS, type) ? HANDLERS[type] : null;
+    if (!handler) return this.ack(sender, ackId, false, `Unknown message type: ${String(type)}`);
     // Shape-check and sanitise the payload before any game code sees it.
     const checked = validate(type, payload);
     if (!checked.ok) return this.ack(sender, ackId, false, checked.error);
@@ -680,11 +682,14 @@ const HANDLERS = {
     const playerId = this.requirePlayer(conn, ackId);
     const game = this.requireGame(conn, ackId);
     if (!playerId || !game) return;
+    const turnOwnerId = game.players[game.currentPlayerIndex]?.id;
     const result = GameLogic.endSpecialBuild(game, playerId);
     if (result.success) {
       if (result.specialBuildingPhaseEnded) {
         this.broadcast({ type: 'specialBuildingPhaseEnded' });
-        this.broadcast({ type: 'turnEnded', playerId });
+        // The turn that ended belongs to the player who rolled, not to the
+        // last Special Building slot (F31).
+        this.broadcast({ type: 'turnEnded', playerId: turnOwnerId });
       } else {
         this.broadcast({
           type: 'specialBuildNext',
