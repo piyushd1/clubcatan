@@ -573,7 +573,8 @@ const HANDLERS = {
     const priorLargestArmy = game.largestArmyPlayer;
     const result = GameLogic.playDevCard(game, playerId, cardType, params);
     if (result.success) {
-      this.broadcast({ type: 'devCardPlayed', cardType, playerId });
+      // What the card did, so every phone can say it (U34).
+      this.broadcast({ type: 'devCardPlayed', cardType, playerId, ...(result.played ?? {}) });
       this.maybeBroadcastAchievement('largestArmy', priorLargestArmy, game.largestArmyPlayer);
       await this.persist();
       this.broadcastGameState();

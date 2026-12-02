@@ -1832,6 +1832,10 @@ export function playDevCard(game, playerId, cardType, params = {}) {
   // Remove card
   player.developmentCards.splice(cardIndex, 1);
   
+  // What happened, for the announcement everyone sees (U34). Monopoly
+  // hand-overs and Year of Plenty picks are public at a real table too.
+  const played = {};
+  
   switch (cardType) {
     case DEV_CARDS.KNIGHT:
       player.knightsPlayed++;
@@ -1841,22 +1845,28 @@ export function playDevCard(game, playerId, cardType, params = {}) {
       
     case DEV_CARDS.ROAD_BUILDING:
       game.freeRoads = Math.min(2, player.roads);
+      played.freeRoads = game.freeRoads;
       break;
       
     case DEV_CARDS.YEAR_OF_PLENTY:
       for (const r of plenty) player.resources[r]++;
+      played.resources = [...plenty];
       break;
       
     case DEV_CARDS.MONOPOLY: {
       // Take all of that resource from other players
       let totalStolen = 0;
+      const takenFrom = [];
       game.players.forEach((p, idx) => {
         if (idx !== playerIndex) {
-          totalStolen += p.resources[params.resource];
+          const n = p.resources[params.resource];
+          if (n > 0) takenFrom.push({ playerId: p.id, amount: n });
+          totalStolen += n;
           p.resources[params.resource] = 0;
         }
       });
       player.resources[params.resource] += totalStolen;
+      played.monopoly = { resource: params.resource, total: totalStolen, takenFrom };
       break;
     }
   }
@@ -1864,7 +1874,7 @@ export function playDevCard(game, playerId, cardType, params = {}) {
   // Mark that a dev card was played this turn
   game.devCardPlayedThisTurn = true;
   
-  return { success: true };
+  return { success: true, played };
 }
 
 // ============================================================================

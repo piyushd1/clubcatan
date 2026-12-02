@@ -1,6 +1,6 @@
 import { create } from 'zustand';
 import { create as mutate } from 'mutative';
-import { bankShortageMessage, turnOrderMessage } from '../lib/game-ui';
+import { bankShortageMessage, devCardMessage, turnOrderMessage } from '../lib/game-ui';
 
 /**
  * Per-player game view from the server (authoritative).
@@ -65,6 +65,12 @@ export const useGameStore = create((set, get) => ({
       if (text) get().pushNotification(text);
       return;
     }
+    if (msg.type === 'devCardPlayed') {
+      const g = get().game;
+      const text = devCardMessage(g, msg, g?.players?.[g?.myIndex]?.id);
+      if (text) get().pushNotification(text);
+      return;
+    }
     if (msg.type === 'bankShortage') {
       const text = bankShortageMessage(msg);
       if (text) get().pushNotification(text);
@@ -120,7 +126,6 @@ export const useGameStore = create((set, get) => ({
         case 'settlementPlaced':
         case 'roadPlaced':
         case 'cityBuilt':
-        case 'devCardPlayed':
         case 'tradeProposed':
         case 'tradeAccepted':
         case 'tradeDeclined':

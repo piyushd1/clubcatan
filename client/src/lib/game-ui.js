@@ -147,3 +147,35 @@ export function turnOrderMessage(turnOrder, myId) {
     .map((p) => (p.id === myId ? 'You' : p.name));
   return `Turn order: ${names.join(' \u2192 ')}`;
 }
+
+const DEV_CARD_NAMES = {
+  knight: 'a Knight',
+  roadBuilding: 'Road Building',
+  yearOfPlenty: 'Year of Plenty',
+  monopoly: 'Monopoly',
+};
+
+/**
+ * Toast for a development card someone played (U34). Monopoly tells each
+ * victim what they lost; everyone else hears the total.
+ */
+export function devCardMessage(game, msg, myId) {
+  if (!msg?.cardType || msg.cardType === 'victoryPoint') return null;
+  const isMe = msg.playerId && msg.playerId === myId;
+  const who = isMe ? 'You' : (game?.players?.find((p) => p.id === msg.playerId)?.name ?? 'Someone');
+  const head = `${who} played ${DEV_CARD_NAMES[msg.cardType] ?? msg.cardType}`;
+  if (msg.cardType === 'monopoly' && msg.monopoly) {
+    const { resource, total, takenFrom = [] } = msg.monopoly;
+    const mine = takenFrom.find((t) => t.playerId === myId)?.amount ?? 0;
+    if (!isMe && mine > 0) return `${head}: took your ${mine} ${label(resource)}`;
+    return `${head}: took ${total} ${label(resource)}`;
+  }
+  if (msg.cardType === 'yearOfPlenty' && Array.isArray(msg.resources) && msg.resources.length === 2) {
+    const [a, b] = msg.resources;
+    return `${head}: took ${a === b ? `2 ${label(a)}` : `${label(a)} and ${label(b)}`}`;
+  }
+  if (msg.cardType === 'roadBuilding' && Number.isInteger(msg.freeRoads)) {
+    return `${head}: ${msg.freeRoads} free road${msg.freeRoads === 1 ? '' : 's'}`;
+  }
+  return head;
+}

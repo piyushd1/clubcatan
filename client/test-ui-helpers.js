@@ -14,6 +14,7 @@ import {
   unofficialNote,
   colorSeat,
   turnOrderMessage,
+  devCardMessage,
 } from './src/lib/game-ui.js';
 import { describeEntryError, isRoomTaken, OFFLINE_HINT } from './src/lib/entry-errors.js';
 
@@ -114,6 +115,19 @@ const order = [{ id: 'c', name: 'Cora', turnOrder: 2 }, { id: 'me', name: 'Tess'
 assert(turnOrderMessage(order, 'me') === 'Turn order: Dax \u2192 Cora \u2192 You', 'sorted by turn order, you named as You');
 assert(turnOrderMessage(order, null) === 'Turn order: Dax \u2192 Cora \u2192 Tess', 'spectators see every name');
 assert(turnOrderMessage([], 'me') === null && turnOrderMessage(undefined) === null, 'nothing to say: null');
+
+console.log('\ndevCardMessage (U34)');
+const dg = { players: [{ id: 'dax', name: 'Dax' }, { id: 'me', name: 'Tess' }, { id: 'cora', name: 'Cora' }] };
+const mono = { cardType: 'monopoly', playerId: 'dax', monopoly: { resource: 'ore', total: 5, takenFrom: [{ playerId: 'me', amount: 3 }, { playerId: 'cora', amount: 2 }] } };
+assert(devCardMessage(dg, mono, 'me') === 'Dax played Monopoly: took your 3 Ore', 'a victim hears what they lost');
+assert(devCardMessage(dg, { ...mono, monopoly: { ...mono.monopoly, takenFrom: [{ playerId: 'cora', amount: 5 }] } }, 'me') === 'Dax played Monopoly: took 5 Ore', 'a non-victim hears the total');
+assert(devCardMessage(dg, mono, 'dax') === 'You played Monopoly: took 5 Ore', 'the player who played it');
+assert(devCardMessage(dg, { cardType: 'knight', playerId: 'cora' }, 'me') === 'Cora played a Knight', 'Knight');
+assert(devCardMessage(dg, { cardType: 'yearOfPlenty', playerId: 'cora', resources: ['ore', 'grain'] }, 'me') === 'Cora played Year of Plenty: took Ore and Hay', 'Year of Plenty, two resources');
+assert(devCardMessage(dg, { cardType: 'yearOfPlenty', playerId: 'cora', resources: ['wool', 'wool'] }, 'me') === 'Cora played Year of Plenty: took 2 Sheep', 'Year of Plenty, the same twice');
+assert(devCardMessage(dg, { cardType: 'roadBuilding', playerId: 'dax', freeRoads: 2 }, 'me') === 'Dax played Road Building: 2 free roads', 'Road Building');
+assert(devCardMessage(dg, { cardType: 'victoryPoint', playerId: 'dax' }, 'me') === null, 'VP cards are never announced');
+assert(devCardMessage(null, { cardType: 'knight', playerId: 'x' }, 'me') === 'Someone played a Knight', 'unknown player tolerated');
 
 console.log(`\n${passed} passed, ${failed} failed\n`);
 process.exit(failed ? 1 : 0);

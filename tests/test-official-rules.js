@@ -309,6 +309,28 @@ function testFixedColours() {
 }
 
 // ---------------------------------------------------------------------------
+// U34 what a dev card did
+// ---------------------------------------------------------------------------
+function testDevCardDetails() {
+  section('U34 — PLAYS REPORT WHAT THEY DID');
+  const game = mainGame();
+  const [me, b, c] = game.players;
+  b.resources.ore = 3;
+  c.resources.ore = 2;
+  me.developmentCards = ['monopoly', 'yearOfPlenty', 'roadBuilding'];
+  const m = GameLogic.playDevCard(game, me.id, 'monopoly', { resource: 'ore' });
+  assert(m.success && m.played?.monopoly?.resource === 'ore' && m.played.monopoly.total === 5, 'Monopoly reports the resource and total');
+  const from = Object.fromEntries(m.played.monopoly.takenFrom.map((t) => [t.playerId, t.amount]));
+  assert(from[b.id] === 3 && from[c.id] === 2 && Object.keys(from).length === 2, 'and how many came from each player');
+  game.devCardPlayedThisTurn = false;
+  const y = GameLogic.playDevCard(game, me.id, 'yearOfPlenty', { resources: ['wool', 'grain'] });
+  assert(y.success && y.played?.resources?.join() === 'wool,grain', 'Year of Plenty reports both picks');
+  game.devCardPlayedThisTurn = false;
+  const r = GameLogic.playDevCard(game, me.id, 'roadBuilding');
+  assert(r.success && r.played?.freeRoads === 2, 'Road Building reports 2 free roads');
+}
+
+// ---------------------------------------------------------------------------
 // Run
 // ---------------------------------------------------------------------------
 try {
@@ -318,6 +340,7 @@ try {
   testMandatorySteal();
   testExtendedComponents();
   testFixedColours();
+  testDevCardDetails();
 } catch (err) {
   console.log(`${C.red}\nTest error: ${err.stack}${C.reset}`);
   failed++;
