@@ -20,7 +20,6 @@ export function Lobby({ roomCode, playerId, onStart, onLeave, onCopy, busy }) {
   const host = players.find((p) => p.id === hostId) ?? players[0];
   const isHost = hostId === playerId;
   const isExtended = game?.isExtended ?? false;
-  const enableSpecialBuild = game?.enableSpecialBuild ?? false;
   const maxPlayers = isExtended ? 6 : 4;
   const canStart = isHost && players.length >= 2 && !busy;
   // Allowed, but labelled (F17): 2 players, or the big board with 2-4.
@@ -67,7 +66,6 @@ export function Lobby({ roomCode, playerId, onStart, onLeave, onCopy, busy }) {
           <ul className="flex flex-col gap-2 text-sm">
             <SettingRow label="Map" value={isExtended ? '5-6 player extended' : 'Classic 3-4'} />
             <SettingRow label="Victory points" value={game?.victoryPointsToWin ?? 10} />
-            <SettingRow label="Special build" value={enableSpecialBuild ? 'On' : 'Off'} />
           </ul>
           {unofficial ? (
             <p role="note" data-testid="unofficial-note" className="mt-3 rounded-md bg-surface-container px-3 py-2 text-sm text-on-surface-variant">
