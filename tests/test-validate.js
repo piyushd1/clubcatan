@@ -62,7 +62,7 @@ logSection('COVERAGE — every server handler has a validator');
     'startGame', 'shuffleBoard', 'rollDice', 'discardCards', 'moveRobber',
     'placeSettlement', 'placeRoad', 'upgradeToCity', 'buyDevCard', 'playDevCard',
     'yearOfPlentyPick', 'bankTrade', 'proposeTrade', 'respondToTrade', 'cancelTrade',
-    'endTurn', 'endSpecialBuild', 'getPlayersOnHex', 'chatMessage',
+    'endTurn', 'endSpecialBuild', 'getPlayersOnHex', 'chatMessage', 'ping', 'leaveGame',
   ];
   for (const h of handlers) assert(typeof VALIDATORS[h] === 'function', `validator exists for ${h}`);
   rejects('advanceSetup', {}, 'removed advanceSetup type is unknown', 'Unknown message type: advanceSetup');
@@ -79,7 +79,7 @@ logSection('TEXT — names and chat');
 
   log('\n--- createGame / joinGame names ---', 'magenta');
   const p = accepts('createGame', { playerName: '  Alice ' }, 'trimmed name accepted');
-  assert(p.playerName === 'Alice' && p.isExtended === false && p.enableSpecialBuild === true, 'defaults applied');
+  assert(p.playerName === 'Alice' && p.isExtended === false && p.enableSpecialBuild === false, 'defaults applied (Special Building off until it has a UI)');
   rejects('createGame', {}, 'missing name rejected', 'Name is required');
   rejects('createGame', { playerName: '   ' }, 'blank name rejected', 'Name is required');
   rejects('createGame', { playerName: 'x'.repeat(LIMITS.NAME_MAX + 1) }, 'over-long name rejected');
@@ -89,6 +89,9 @@ logSection('TEXT — names and chat');
   rejects('createGame', { playerName: 'A', isExtended: 'yes' }, 'string isExtended rejected');
   accepts('createGame', { playerName: 'A', isExtended: true, enableSpecialBuild: false }, 'explicit booleans accepted');
   accepts('joinAsSpectator', { playerName: 'Sam' }, 'spectator name accepted');
+  const jt = accepts('joinGame', { playerName: 'Ann', joinToken: UUID }, 'join with a uuid join token');
+  assert(jt.joinToken === UUID, 'join token passed through');
+  rejects('joinGame', { playerName: 'Ann', joinToken: 'x' }, 'non-uuid join token rejected');
 
   log('\n--- chat ---', 'magenta');
   accepts('chatMessage', { message: 'gg' }, 'short message accepted');
@@ -118,7 +121,10 @@ logSection('KEYS — hex, vertex, edge, player ids');
   accepts('upgradeToCity', { vertexKey: 'v_1_1_2' }, 'city vertex key');
   accepts('getPlayersOnHex', { hexKey: '1,-1' }, 'query hex key');
 
-  accepts('reconnect', { playerId: UUID }, 'uuid player id');
+  accepts('reconnect', { playerId: UUID }, 'uuid player id (legacy seat without a secret)');
+  const withSecret = accepts('reconnect', { playerId: UUID, secret: UUID }, 'uuid player id + uuid secret');
+  assert(withSecret.secret === UUID, 'secret passed through');
+  rejects('reconnect', { playerId: UUID, secret: 'guess' }, 'non-uuid secret rejected');
   rejects('reconnect', { playerId: 'nope' }, 'non-uuid player id rejected');
   rejects('reconnect', {}, 'missing player id rejected');
   const mv = accepts('moveRobber', { hexKey: '0,0', stealFromPlayerId: null }, 'null steal target accepted');
@@ -177,7 +183,7 @@ logSection('DEV CARDS');
 
 logSection('NO-PAYLOAD TYPES tolerate junk');
 {
-  for (const t of ['startGame', 'shuffleBoard', 'rollDice', 'endTurn', 'endSpecialBuild', 'buyDevCard', 'cancelTrade']) {
+  for (const t of ['startGame', 'shuffleBoard', 'rollDice', 'endTurn', 'endSpecialBuild', 'buyDevCard', 'cancelTrade', 'ping']) {
     const r = ok(t, { anything: 'goes', nested: { deep: [1, 2, 3] } });
     assert(r.ok && Object.keys(r.payload).length === 0, `${t} ignores junk payload`);
   }

@@ -1,12 +1,19 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Button } from '../../components/ui';
 import { LandingField } from './LandingField';
 
-export function JoinExpeditionForm({ defaultName = '', invitedCode = '', onJoin, busy, error }) {
+export function JoinExpeditionForm({ defaultName = '', invitedCode = '', onJoin, busy, offline = false }) {
   const [name, setName] = useState(defaultName);
   const [code, setCode] = useState(invitedCode ?? '');
 
-  const canSubmit = name.trim().length > 0 && code.trim().length >= 4;
+  // The saved name loads from IndexedDB after the form mounts (an invite link
+  // opens this form straight away). Fill it in unless the player has typed.
+  const nameTouched = useRef(false);
+  useEffect(() => {
+    if (!nameTouched.current && defaultName) setName(defaultName);
+  }, [defaultName]);
+
+  const canSubmit = name.trim().length > 0 && code.trim().length >= 4 && !offline;
 
   const submit = (e) => {
     e.preventDefault();
@@ -21,7 +28,7 @@ export function JoinExpeditionForm({ defaultName = '', invitedCode = '', onJoin,
         <input
           className="field-input"
           value={name}
-          onChange={(e) => setName(e.target.value)}
+          onChange={(e) => { nameTouched.current = true; setName(e.target.value); }}
           autoFocus
           autoComplete="nickname"
           placeholder="Name or nickname"
@@ -29,7 +36,7 @@ export function JoinExpeditionForm({ defaultName = '', invitedCode = '', onJoin,
         />
       </LandingField>
 
-      <LandingField label="Expedition code">
+      <LandingField label="Game code">
         <input
           className="field-input font-mono text-2xl tracking-[0.25em] uppercase"
           value={code}
@@ -41,10 +48,8 @@ export function JoinExpeditionForm({ defaultName = '', invitedCode = '', onJoin,
         />
       </LandingField>
 
-      {error ? <p className="text-sm font-semibold text-secondary">{error}</p> : null}
-
       <Button size="lg" type="submit" disabled={!canSubmit || busy}>
-        {busy ? 'Working…' : 'Join'}
+        {busy ? 'Connecting…' : 'Join'}
       </Button>
     </form>
   );

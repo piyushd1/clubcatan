@@ -20,11 +20,9 @@
     font-feature-settings: 'ss01', 'cv11';
   }
 
-  /* Keep the app content out from under iOS safe-area insets */
-  #root {
-    padding-top: env(safe-area-inset-top);
-    padding-bottom: env(safe-area-inset-bottom);
-  }
+  /* Safe-area insets are applied by each screen's header, nav and sheets.
+     #root used to pad them too, doubling the gap in the installed iOS app
+     and making every screen scroll by ~80 px (U29). */
 }
 
 /* Hide scrollbars on horizontally-scrolling rows (ResourceHUD, etc.) — pure

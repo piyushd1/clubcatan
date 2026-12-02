@@ -1,8 +1,9 @@
 name: CI
 
-# Runs on every push and every pull request. Builds the client, runs both test
-# suites, and dry-runs the Worker bundle so a broken wrangler.jsonc fails here
-# instead of in the deploy job.
+# Runs on every push and every pull request.
+#   check — build, unit suites, wrangler dry run (required to merge into main)
+#   bots  — bot fleet plays two full games over the real WebSocket protocol
+#   e2e   — Playwright drives the built PWA (Chromium + WebKit) with bot opponents
 on:
   push:
     branches: ['**']
@@ -22,7 +23,7 @@ jobs:
             package-lock.json
             client/package-lock.json
 
-      - name: Install root deps (partyserver, wrangler)
+      - name: Install root deps (partyserver, wrangler, playwright)
         run: npm ci
 
       - name: Install client deps
@@ -36,3 +37,70 @@ jobs:
 
       - name: Validate Worker config and bundle (dry run)
         run: npm run check:wrangler
+
+      - name: Tailwind opacity steps must be multiples of 5
+        # Tailwind 3 only generates /5 steps; `/96` silently produces no CSS.
+        run: |
+          if grep -rnE '/(9[1-46-9]|8[1-46-9]|7[1-46-9]|6[1-46-9]|5[1-46-9]|4[1-46-9]|3[1-46-9]|2[1-46-9]|1[1-46-9]|[1-46-9])\b' client/src --include='*.jsx' --include='*.js' | grep -E 'bg-|text-|border-|ring-' ; then
+            echo "::error::Invalid Tailwind opacity step (must be a multiple of 5)"; exit 1; fi
+
+  bots:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            client/package-lock.json
+      - run: npm ci
+      - run: npm ci --prefix client
+      - run: npm run build
+      - name: Start wrangler dev
+        run: |
+          WRANGLER_SEND_METRICS=false npx wrangler dev --ip 127.0.0.1 --port 8787 > wrangler.log 2>&1 &
+          for i in $(seq 1 60); do curl -sf http://127.0.0.1:8787/ >/dev/null && break; sleep 1; done
+          curl -sf http://127.0.0.1:8787/ >/dev/null || { cat wrangler.log; exit 1; }
+      - name: Bot fleet (quick matrix)
+        run: npm run test:bots
+      - name: Upload bot reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: bot-reports
+          path: playtest/reports/
+          retention-days: 7
+
+  e2e:
+    # Pinned: ubuntu-latest is 26.04, and Playwright < 1.61 can't install
+    # browsers there ("does not support chromium on ubuntu26.04-x64").
+    # Move to ubuntu-latest when Playwright is upgraded to 1.61+.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            client/package-lock.json
+      - run: npm ci
+      - run: npm ci --prefix client
+      - name: Install Playwright browsers
+        run: npx playwright install --with-deps chromium webkit
+      - name: Playwright (builds the client and starts wrangler dev itself)
+        run: npm run test:e2e
+        env:
+          CI: true
+      - name: Upload Playwright traces
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-report
+          path: test-results/
+          retention-days: 7

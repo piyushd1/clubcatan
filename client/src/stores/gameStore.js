@@ -56,6 +56,11 @@ export const useGameStore = create((set, get) => ({
       get().pushNotification(msg.message || 'Unknown error');
       return;
     }
+    if (msg.type === 'tradeVoided') {
+      // The offer itself disappears with the gameState that follows.
+      get().pushNotification(`Offer withdrawn: ${msg.reason || 'it can no longer be covered'}`);
+      return;
+    }
     set(asDraft((d) => {
       switch (msg.type) {
         case 'gameState':

@@ -17,12 +17,12 @@ export const BottomNav = forwardRef(function BottomNav(
 ) {
   const classes = [
     'fixed bottom-0 left-0 right-0 z-50',
-    'pb-[env(safe-area-inset-bottom)]',
-    'bg-surface/70 supports-[not(backdrop-filter:blur(0))]:bg-surface/96',
+    'pb-[env(safe-area-inset-bottom)] pl-[max(16px,env(safe-area-inset-left))] pr-[max(16px,env(safe-area-inset-right))]',
+    'bg-surface/70 supports-[not(backdrop-filter:blur(0))]:bg-surface/95',
     'backdrop-blur-xl',
     'rounded-t-[2rem]',
     'shadow-[0_-8px_32px_rgba(26,28,24,0.06)]',
-    'flex items-stretch justify-around px-4 py-3',
+    'flex items-stretch justify-around py-3',
     className,
   ].join(' ');
 

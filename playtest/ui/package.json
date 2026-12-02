@@ -1,0 +1,14 @@
+{
+  "name": "clubcatan-ui-playtest",
+  "private": true,
+  "type": "module",
+  "description": "Mobile-first UI/UX evaluation for ClubCatan: real browsers on phone viewports, a human-driven seat plus bot opponents, automated audits, screenshots for agent review.",
+  "scripts": {
+    "audit": "node run.mjs",
+    "audit:quick": "node run.mjs --quick"
+  },
+  "devDependencies": {
+    "@axe-core/playwright": "4.10.2",
+    "playwright": "1.56.1"
+  }
+}

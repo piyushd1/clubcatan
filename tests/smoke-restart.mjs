@@ -149,8 +149,8 @@ try {
   const A2 = client('A2');
   const B2 = client('B2');
   await Promise.all([A2.ready, B2.ready]);
-  const reA = await A2.call('reconnect', { playerId: created.playerId });
-  const reB = await B2.call('reconnect', { playerId: joined.playerId });
+  const reA = await A2.call('reconnect', { playerId: created.playerId, secret: created.secret });
+  const reB = await B2.call('reconnect', { playerId: joined.playerId, secret: joined.secret });
   check('Alice reconnects after restart', reA.gameState?.phase === 'setup');
   check('Bob reconnects after restart', reB.gameState?.phase === 'setup');
   check('Alice sees the identical game', fingerprint(reA.gameState) === fingerprint(beforeA));
@@ -158,6 +158,9 @@ try {
   check('Alice still sees her own hand, not a count', typeof reA.gameState.players[reA.gameState.myIndex].resources === 'object');
   const ghost = client('G');
   await ghost.ready;
+  let noSecretAfterRestart = null;
+  try { await ghost.call('reconnect', { playerId: created.playerId }); } catch (e) { noSecretAfterRestart = e.message; }
+  check('seat secret still required after restart', noSecretAfterRestart === 'Invalid seat secret', noSecretAfterRestart);
   let ghostErr = null;
   try { await ghost.call('reconnect', { playerId: 'not-a-player' }); } catch (e) { ghostErr = e.message; }
   check('unknown playerId still rejected after restart', !!ghostErr, ghostErr);

@@ -125,6 +125,49 @@ function testPhaseGuards() {
     assert(game.hostId === 'A', 'hostId is the creator regardless of seat shuffle');
   }
 
+  log('\n--- removePlayer: lobby only, recolours seats, hands host on (F04) ---', 'magenta');
+  {
+    const game = lobbyGame();
+    const r = GameLogic.removePlayer(game, 'A');
+    assert(r.success && !r.empty, 'host can leave the lobby');
+    assert(game.players.map((p) => p.id).join(',') === 'B,C', 'seat removed');
+    assert(game.hostId === 'B', 'host passes to the next seat');
+    assert(game.players[0].color === GameLogic.PLAYER_COLORS[0] && game.players[1].color === GameLogic.PLAYER_COLORS[1], 'remaining seats recoloured in join order');
+    assert(!GameLogic.removePlayer(game, 'nobody').success, 'unknown player rejected');
+    GameLogic.removePlayer(game, 'C');
+    const last = GameLogic.removePlayer(game, 'B');
+    assert(last.success && last.empty && game.hostId === null, 'last player out empties the lobby');
+    const started = setupGame();
+    const before = snapshot(started);
+    const r2 = GameLogic.removePlayer(started, started.players[0].id);
+    assert(!r2.success && r2.error === 'Game already started', 'no removal once seats are dealt');
+    assert(snapshot(started) === before, 'started game untouched');
+    const g2 = lobbyGame();
+    GameLogic.addPlayer(g2, { id: 'D', name: 'Dee', joinToken: 'tok' });
+    assert(g2.players[3].joinToken === 'tok', 'join token stored on the seat');
+    assert(!JSON.stringify(GameLogic.getPlayerView(g2, 'A')).includes('tok'), 'join token never reaches a view');
+  }
+
+  log('\n--- Seat secrets never reach a view (F01) ---', 'magenta');
+  {
+    const game = GameLogic.createGame('ROOM', { id: 'A', name: 'Alice', secret: 's-alice' });
+    GameLogic.addPlayer(game, { id: 'B', name: 'Bob', secret: 's-bob' });
+    assert(game.players[0].secret === 's-alice' && game.players[1].secret === 's-bob', 'secrets stored on the server-side player records');
+    for (const viewer of ['A', 'B', '__spectator__']) {
+      const view = JSON.stringify(GameLogic.getPlayerView(game, viewer));
+      assert(!view.includes('s-alice') && !view.includes('s-bob') && !view.includes('"secret"'), `view for ${viewer} carries no secret`);
+    }
+    GameLogic.startGame(game);
+    const view = GameLogic.getPlayerView(game, 'A');
+    const mine = view.players[view.myIndex];
+    const theirs = view.players[1 - view.myIndex];
+    assert(typeof mine.resources === 'object' && typeof theirs.resources === 'number', 'own hand revealed, other hand a count');
+    assert(mine.id && theirs.id, 'player ids stay public (they are not credentials any more)');
+    game.phase = 'finished';
+    const over = JSON.stringify(GameLogic.getPlayerView(game, '__spectator__'));
+    assert(!over.includes('secret'), 'game-over view (everything revealed) still carries no secret');
+  }
+
   log('\n--- Hole 10: every action rejected after the game is finished ---', 'magenta');
   {
     const { game, me, anchor } = playingGame();
@@ -381,10 +424,11 @@ function testPayloadValidation() {
     partner.resources.ore = 1;
     assert(GameLogic.proposeTrade(game, me.id, { brick: ratio }, { ore: 1 }).success, `offer ${ratio} brick for 1 ore`);
     assert(GameLogic.bankTrade(game, me.id, 'brick', ratio, 'wool').success, 'offerer spends the brick at the bank');
+    const before = snapshot(game);
     const r = GameLogic.respondToTrade(game, partner.id, true);
     assert(!r.success && r.error === 'Offer no longer valid', 'stale accept rejected');
     assert(me.resources.brick === 0 && partner.resources.ore === 1, 'nobody went negative, nothing moved');
-    assert(game.tradeOffer === null, 'stale offer cleared');
+    assert(r.voided === true && snapshot(game) === before, 'engine reports voided and leaves the game untouched (server clears it, F08)');
   }
 
   log('\n--- Hole 7: Year of Plenty with a bogus resource ---', 'magenta');
@@ -493,6 +537,34 @@ function testRobber() {
 }
 
 // ---------------------------------------------------------------------------
+// 6. Late arrivals
+// ---------------------------------------------------------------------------
+
+function testLateArrivals() {
+  logSection('6. LATE ARRIVALS — a started game says "started" even when full');
+
+  // Full and started: the client offers spectating only for this error.
+  const full = GameLogic.createGame('ROOM', { id: 'A', name: 'Alice' });
+  for (const [id, name] of [['B', 'Bob'], ['C', 'Cara'], ['D', 'Dev']]) GameLogic.addPlayer(full, { id, name });
+  GameLogic.startGame(full);
+  const r1 = GameLogic.addPlayer(full, { id: 'E', name: 'Eve' });
+  assert(!r1.success && r1.error === 'Game already started', `full started game → "${r1.error}"`);
+  assert(full.players.length === 4, 'no seat added');
+
+  // Full lobby, not started: still "full".
+  const lobby = GameLogic.createGame('ROOM', { id: 'A', name: 'Alice' });
+  for (const [id, name] of [['B', 'Bob'], ['C', 'Cara'], ['D', 'Dev']]) GameLogic.addPlayer(lobby, { id, name });
+  const r2 = GameLogic.addPlayer(lobby, { id: 'E', name: 'Eve' });
+  assert(!r2.success && r2.error === 'Game is full', `full lobby → "${r2.error}"`);
+
+  // Started with a free seat: "started".
+  const open = lobbyGame();
+  GameLogic.startGame(open);
+  const r3 = GameLogic.addPlayer(open, { id: 'E', name: 'Eve' });
+  assert(!r3.success && r3.error === 'Game already started', `started game with a free seat → "${r3.error}"`);
+}
+
+// ---------------------------------------------------------------------------
 // Run
 // ---------------------------------------------------------------------------
 
@@ -502,6 +574,7 @@ try {
   testSetupIntegrity();
   testPayloadValidation();
   testRobber();
+  testLateArrivals();
 } catch (err) {
   log(`\nTest error: ${err.stack}`, 'red');
   failed++;

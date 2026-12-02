@@ -48,11 +48,13 @@ client/         Preact + Vite PWA. src/pages for screens, src/components for
                 primitives, src/lib for the socket client, IndexedDB cache,
                 hex math and UI helpers.
 tests/          Engine suites (rules, edge cases, longest road, special build,
-                server authority, payload validation) plus two live
-                WebSocket smoke tests.
+                server authority, payload validation, failure purity) plus
+                two live WebSocket smoke tests.
+e2e/            Playwright specs that drive the built PWA on phone profiles.
+playtest/       Bot fleet (run.mjs) and the UI playtest harness (ui/).
 wrangler.jsonc  Worker config: Durable Object binding, static assets, domain.
 .github/        CI on every branch; deploy to Cloudflare on push to main.
-docs/           Design doc, audit, and the Phase 0 plan.
+docs/           Design doc, audit, phase plans, and real-phone checklists.
 ```
 
 ## Local development
@@ -63,17 +65,26 @@ npm ci --prefix client
 npm run dev          # builds the client, then `wrangler dev` on http://127.0.0.1:8787
 ```
 
-Open `http://127.0.0.1:8787` in two tabs → two players. To test from a phone on the same Wi-Fi, run `npx wrangler dev --ip 0.0.0.0` instead and open your laptop's LAN IP on port 8787.
+Open `http://127.0.0.1:8787` in two tabs → two players. The dev server listens on this machine only. To try the layout at phone sizes, use the browser's device mode (Chrome DevTools → Toggle device toolbar, or Safari → Develop → Responsive Design Mode); `npm run test:e2e` covers real Chromium and WebKit phone profiles. Don't bind the dev server to `0.0.0.0`: anyone on the same Wi-Fi could reach it.
 
 For client hot-reload, run `npm run dev:client` (Vite on :5173) alongside `npx wrangler dev` (:8787); the client points its WebSocket at :8787 automatically when served from :5173.
 
 ### Running tests
 
 ```bash
-npm test             # unit: client helpers + all engine suites (~550 assertions, a few seconds)
-npm run test:smoke   # two real WebSocket clients against a running `npm run dev`
-npm run test:restart # starts wrangler dev, plays a game, kills and restarts it, checks the game survived
+npm test               # unit: client helpers + all engine suites (~570 assertions, a few seconds)
+npm run test:smoke     # two real WebSocket clients against a running `npm run dev` (:8787)
+npm run test:restart   # starts wrangler dev, plays a game, kills and restarts it, checks the game survived
+npm run test:bots      # bot fleet plays two full games against a running `npm run dev`
+                       # (another server: SERVER=ws://127.0.0.1:PORT npm run test:bots)
+npm run test:e2e       # Playwright drives the built PWA on Pixel 7 (Chromium) and iPhone SE (WebKit)
+                       # with bot opponents; builds the client and starts its own wrangler dev on :8788
+npm run check:wrangler # wrangler deploy --dry-run: catches a broken Worker config
 ```
+
+First e2e run: `npx playwright install chromium webkit`. Run one browser with `npm run test:e2e -- --project=webkit`. Each e2e spec reproduces a bug a playtest found; specs live in `e2e/`, shared helpers in `e2e/fixtures.js` and `playtest/ui/lib/`.
+
+Real-phone checklists for each release are in `docs/verification/`.
 
 ## Deploy
 

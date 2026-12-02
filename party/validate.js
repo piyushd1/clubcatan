@@ -134,11 +134,21 @@ export const VALIDATORS = {
   createGame: (p) => ({
     playerName: name(p.playerName),
     isExtended: optionalBool(p.isExtended, 'isExtended', false),
-    enableSpecialBuild: optionalBool(p.enableSpecialBuild, 'enableSpecialBuild', true),
+    // Off until the client has Special Building controls (F02/F29); see CreateExpeditionForm.
+    enableSpecialBuild: optionalBool(p.enableSpecialBuild, 'enableSpecialBuild', false),
   }),
-  joinGame: (p) => ({ playerName: name(p.playerName) }),
+  joinGame: (p) => ({
+    playerName: name(p.playerName),
+    joinToken: p.joinToken === undefined || p.joinToken === null ? undefined : playerId(p.joinToken, 'Join token'),
+  }),
+  leaveGame: NO_PAYLOAD,
   joinAsSpectator: (p) => ({ playerName: name(p.playerName) }),
-  reconnect: (p) => ({ playerId: playerId(p.playerId) }),
+  reconnect: (p) => ({
+    playerId: playerId(p.playerId),
+    // Optional only for seats created before secrets existed (the server
+    // mints one on that first reconnect). Everyone else must send it.
+    secret: p.secret === undefined || p.secret === null ? undefined : playerId(p.secret, 'Seat secret'),
+  }),
 
   // game flow
   startGame: NO_PAYLOAD,
@@ -177,6 +187,9 @@ export const VALIDATORS = {
     request: resourceMap(p.request, 'request'),
   }),
   respondToTrade: (p) => ({ accept: bool(p.accept, 'accept') }),
+
+  // liveness
+  ping: NO_PAYLOAD,
 
   // queries / chat
   getPlayersOnHex: (p) => ({ hexKey: hexKey(p.hexKey) }),

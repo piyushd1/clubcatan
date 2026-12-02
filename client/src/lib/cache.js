@@ -7,7 +7,8 @@ import { openDB } from 'idb';
  *
  * Schema v1:
  *   profile      — keyPath 'id' (singleton id 'me')     { nickname, factionColor, lastSeen }
- *   recentRooms  — keyPath 'code', index 'joinedAt'     { code, joinedAt, host }
+ *   recentRooms  — keyPath 'code', index 'joinedAt'     { code, joinedAt, host, playerId, secret, name }
+ *                  (playerId + secret let the home screen offer "Rejoin")
  *   activeGame   — keyPath 'roomCode'                   { roomCode, snapshot, updatedAt }
  *   settings     — keyPath 'id' (singleton id 'me')     { theme, haptics, storytellingVoice, wakeLock }
  */
@@ -64,10 +65,19 @@ export async function getRecentRooms() {
   return all.reverse().slice(0, RECENT_ROOM_CAP);
 }
 
-export async function upsertRecentRoom({ code, host }) {
+export async function upsertRecentRoom({ code, host, playerId, secret, name }) {
   const db = await getDB();
   const tx = db.transaction('recentRooms', 'readwrite');
-  await tx.store.put({ code, host: host ?? null, joinedAt: Date.now() });
+  const prev = (await tx.store.get(code)) ?? {};
+  await tx.store.put({
+    ...prev,
+    code,
+    host: host ?? prev.host ?? null,
+    playerId: playerId ?? prev.playerId ?? null,
+    secret: secret ?? prev.secret ?? null,
+    name: name ?? prev.name ?? null,
+    joinedAt: Date.now(),
+  });
   // Trim anything past the cap.
   const all = await tx.store.index('joinedAt').getAll();
   const excess = all.length - RECENT_ROOM_CAP;

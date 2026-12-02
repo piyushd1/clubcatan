@@ -247,12 +247,13 @@ const HANDLERS = {
   // LOBBY
   // --------------------------------------------------------------------------
 
-  async createGame(conn, { playerName, isExtended = false, enableSpecialBuild = true }, ackId) {
+  async createGame(conn, { playerName, isExtended = false, enableSpecialBuild = false }, ackId) {
     if (this.game) return this.ack(conn, ackId, false, 'A game already exists in this room');
     const playerId = crypto.randomUUID();
+    const secret = crypto.randomUUID();
     this.game = GameLogic.createGame(
       this.name,
-      { id: playerId, name: playerName },
+      { id: playerId, name: playerName, secret },
       isExtended,
       enableSpecialBuild
     );
@@ -262,15 +263,43 @@ const HANDLERS = {
     this.ack(conn, ackId, true, {
       gameCode: this.name,
       playerId,
+      secret,
       gameState: GameLogic.getPlayerView(this.game, playerId),
     });
   },
 
-  async joinGame(conn, { playerName }, ackId) {
+  async joinGame(conn, { playerName, joinToken }, ackId) {
     const game = this.requireGame(conn, ackId);
     if (!game) return;
+
+    // Idempotent join (U53): the phone sends a per-room token it keeps in
+    // localStorage. If that token already holds a seat (an earlier join whose
+    // reply was lost, or a player who cleared their session), hand the same
+    // seat back instead of creating a ghost duplicate.
+    if (joinToken) {
+      const existing = game.players.find((p) => p.joinToken && p.joinToken === joinToken);
+      if (existing) {
+        if (!existing.secret) existing.secret = crypto.randomUUID();
+        for (const other of this.getConnections()) {
+          if (other.id !== conn.id && other.state?.role === 'player' && other.state.playerId === existing.id) {
+            other.setState(null);
+          }
+        }
+        this.bindPlayer(conn, existing.id);
+        await this.persist();
+        return this.ack(conn, ackId, true, {
+          gameCode: this.name,
+          playerId: existing.id,
+          secret: existing.secret,
+          rejoined: true,
+          gameState: GameLogic.getPlayerView(game, existing.id),
+        });
+      }
+    }
+
     const playerId = crypto.randomUUID();
-    const result = GameLogic.addPlayer(game, { id: playerId, name: playerName });
+    const secret = crypto.randomUUID();
+    const result = GameLogic.addPlayer(game, { id: playerId, name: playerName, secret, joinToken });
     if (!result.success) {
       // Signal to the client that spectating is a possibility when a join is
       // rejected because the game has already started. The client shows a
@@ -283,9 +312,34 @@ const HANDLERS = {
     this.ack(conn, ackId, true, {
       gameCode: this.name,
       playerId,
+      secret,
       gameState: GameLogic.getPlayerView(game, playerId),
     });
     this.broadcast({ type: 'playerJoined', playerName });
+    this.broadcastGameState();
+  },
+
+  /**
+   * Leave the lobby for good (F04). Only before the game starts — once seats
+   * are dealt, leaving is client-side only and the seat waits for a rejoin.
+   */
+  async leaveGame(conn, _payload, ackId) {
+    const playerId = this.requirePlayer(conn, ackId);
+    const game = this.requireGame(conn, ackId);
+    if (!playerId || !game) return;
+    const leaving = game.players.find((p) => p.id === playerId);
+    const result = GameLogic.removePlayer(game, playerId);
+    if (!result.success) return this.ack(conn, ackId, false, result.error);
+    conn.setState(null);
+    if (result.empty) {
+      // Nobody left: forget the room so the code can be reused.
+      await this.ctx.storage.deleteAll();
+      this.game = null;
+      return this.ack(conn, ackId, true, { left: true });
+    }
+    await this.persist();
+    this.ack(conn, ackId, true, { left: true });
+    this.broadcast({ type: 'playerLeft', playerName: leaving?.name ?? 'A player' });
     this.broadcastGameState();
   },
 
@@ -310,11 +364,23 @@ const HANDLERS = {
     if (!alreadySpectating) this.broadcast({ type: 'spectatorJoined', name: playerName });
   },
 
-  reconnect(conn, { playerId }, ackId) {
+  async reconnect(conn, { playerId, secret }, ackId) {
     const game = this.requireGame(conn, ackId);
     if (!game) return;
     const player = game.players.find((p) => p.id === playerId);
     if (!player) return this.ack(conn, ackId, false, 'Player not found in game');
+    // Player IDs are public (every view carries them), so the seat is guarded
+    // by a per-seat secret handed out once, at create/join.
+    let mintedSecret = null;
+    if (player.secret) {
+      if (secret !== player.secret) return this.ack(conn, ackId, false, 'Invalid seat secret');
+    } else {
+      // Game persisted before secrets existed: the first reconnect claims the
+      // seat and mints its secret; from then on it is required.
+      mintedSecret = crypto.randomUUID();
+      player.secret = mintedSecret;
+      await this.persist();
+    }
     // A stale socket for the same player (phone woke up, old socket not yet
     // closed) loses its binding so it can no longer act for this player.
     for (const other of this.getConnections()) {
@@ -323,7 +389,10 @@ const HANDLERS = {
       }
     }
     this.bindPlayer(conn, playerId);
-    this.ack(conn, ackId, true, { gameState: GameLogic.getPlayerView(game, playerId) });
+    this.ack(conn, ackId, true, {
+      gameState: GameLogic.getPlayerView(game, playerId),
+      ...(mintedSecret ? { secret: mintedSecret } : {}),
+    });
     this.broadcast({ type: 'playerReconnected', playerName: player.name });
   },
 
@@ -557,6 +626,15 @@ const HANDLERS = {
       });
       await this.persist();
       this.broadcastGameState();
+    } else if (result.voided) {
+      // The proposer no longer holds the offered cards. The engine left the
+      // game untouched; clearing the offer is a server decision, applied here
+      // so it is saved and every client drops the dialog together (F08).
+      const proposer = game.players[game.tradeOffer?.from]?.name ?? 'The proposer';
+      game.tradeOffer = null;
+      this.broadcast({ type: 'tradeVoided', reason: `${proposer} no longer has the cards` });
+      await this.persist();
+      this.broadcastGameState();
     }
     this.ack(conn, ackId, result.success, result.success ? result : result.error);
   },
@@ -638,6 +716,15 @@ const HANDLERS = {
       hasResources: Object.values(game.players[idx].resources).reduce((a, b) => a + b, 0) > 0,
     }));
     this.ack(conn, ackId, true, { players });
+  },
+
+  // --------------------------------------------------------------------------
+  // LIVENESS
+  // --------------------------------------------------------------------------
+
+  /** No-op round trip. Clients ping while visible to detect half-open sockets. */
+  ping(conn, _payload, ackId) {
+    this.ack(conn, ackId, true, { now: Date.now() });
   },
 
   // --------------------------------------------------------------------------

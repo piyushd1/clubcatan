@@ -1,12 +1,13 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useGameStore } from '../stores/gameStore';
+import { friendlyError } from '../lib/partykit-client';
 import { BottomNav, Button, Card, Chip, FactionStripe, PlayerAvatar, ResourceHUD } from '../components/ui';
 import { Icons, ResourceIcons } from '../components/ui/icons';
 import { HexBoard } from '../components/board/HexBoard';
 import { TerrainHexBadge } from '../components/board/TerrainSymbol';
 import { isVertexOnEdge } from '../lib/hex-math';
-import { factionBgForSeat, factionForSeat, findWinner, shouldShowTradeDialog } from '../lib/game-ui';
+import { factionBgForSeat, factionForSeat, findWinner, rollSummary, shouldShowTradeDialog } from '../lib/game-ui';
 
 const RESOURCE_ORDER = ['brick', 'lumber', 'wool', 'grain', 'ore'];
 const RESOURCE_TINTS = {
@@ -34,9 +35,8 @@ const RESOURCE_SHORT = {
   ore: 'Ore',
 };
 
-export function Board({ roomCode, playerId, client, onLeave, spectator = false }) {
+export function Board({ roomCode, playerId, client, onLeave, spectator = false, connection = { status: 'open', bound: true } }) {
   const game = useGameStore((s) => s.game);
-  const lastRoll = useGameStore((s) => s.lastRoll);
   const pushNotification = useGameStore((s) => s.pushNotification);
   const pendingSteal = useGameStore((s) => s.pendingSteal);
   const clearPendingSteal = useGameStore((s) => s.clearPendingSteal);
@@ -98,6 +98,23 @@ export function Board({ roomCode, playerId, client, onLeave, spectator = false }
 
   const isRobberTurn = phase === 'playing' && isMyTurn && turnPhase === 'robber';
 
+  // Corners and sides take taps only when a placement is possible: setup, or
+  // the main phase after rolling. A stray tap during 'roll' used to create a
+  // pending build that hid the Roll button (F40/U01).
+  const canPlaceNow = isMyTurn && (phase === 'setup' || (phase === 'playing' && turnPhase === 'main'));
+
+  // Robber mode: every hex except the robber's is a target, so show them.
+  const robberHighlights = useMemo(() => {
+    if (!isRobberTurn || !game?.hexes) return undefined;
+    const hexes = {};
+    for (const k of Object.keys(game.hexes)) if (k !== game.robber) hexes[k] = true;
+    return { hexes };
+  }, [isRobberTurn, game?.hexes, game?.robber]);
+
+  // The board opens at the top. The scroll position used to carry over from
+  // the lobby, hiding the top row of hexes under the header (U27).
+  useEffect(() => { window.scrollTo(0, 0); }, []);
+
   // Clear pending placements whenever turn ownership or phase flips so a
   // pending ghost doesn't leak into someone else's turn after end-turn.
   useEffect(() => {
@@ -107,22 +124,43 @@ export function Board({ roomCode, playerId, client, onLeave, spectator = false }
 
   // -------- Actions -------------------------------------------------------
 
-  const rollDice = async () => {
-    try { await client?.call('rollDice'); }
-    catch (err) { pushNotification(err.message || 'Roll failed'); }
-  };
+  // The seat is usable only while this socket is bound on the server. While
+  // it isn't, every action is disabled and the pill explains why (U21).
+  const online = !!connection?.bound;
 
-  const endTurn = async () => {
+  // One action at a time (U37): a second tap while a request is in flight is
+  // ignored, so a double tap on Roll can't land on End Turn, which appears in
+  // the same spot a moment later. The ref blocks taps before React re-renders.
+  const inFlightRef = useRef(false);
+  const [inFlight, setInFlight] = useState(false);
+  const runAction = useCallback(async (fn) => {
+    if (inFlightRef.current) return;
+    inFlightRef.current = true;
+    setInFlight(true);
+    try { await fn(); }
+    finally {
+      inFlightRef.current = false;
+      setInFlight(false);
+    }
+  }, []);
+  const locked = inFlight || !online;
+
+  const rollDice = () => runAction(async () => {
+    try { await client?.call('rollDice'); }
+    catch (err) { pushNotification(friendlyError(err, 'Roll failed')); }
+  });
+
+  const endTurn = () => runAction(async () => {
     try { await client?.call('endTurn'); }
-    catch (err) { pushNotification(err.message || 'Could not end turn'); }
-  };
+    catch (err) { pushNotification(friendlyError(err, 'Could not end turn')); }
+  });
 
   const doMoveRobber = useCallback(
     async (hexKey, stealFromPlayerId) => {
       try {
         await client.call('moveRobber', { hexKey, stealFromPlayerId });
       } catch (err) {
-        pushNotification(err.message || 'Cannot move robber there');
+        pushNotification(friendlyError(err, 'Cannot move robber there'));
       }
     },
     [client, pushNotification]
@@ -146,7 +184,7 @@ export function Board({ roomCode, playerId, client, onLeave, spectator = false }
           setStealChooser({ hexKey, players: stealable });
         }
       } catch (err) {
-        pushNotification(err.message || 'Could not query hex');
+        pushNotification(friendlyError(err, 'Could not query hex'));
       }
     },
     [client, game, isRobberTurn, doMoveRobber, pushNotification]
@@ -238,7 +276,7 @@ export function Board({ roomCode, playerId, client, onLeave, spectator = false }
         try {
           await client.call('placeSettlement', { vertexKey: vertex });
         } catch (err) {
-          pushNotification(err.message || 'Cannot place settlement there');
+          pushNotification(friendlyError(err, 'Cannot place settlement there'));
           return;
         }
         // The gameState tick that follows carries setupTurn.settlement; from
@@ -258,7 +296,7 @@ export function Board({ roomCode, playerId, client, onLeave, spectator = false }
         await client.call('placeRoad', { edgeKey: edge });
       } catch (err) {
         setPendingSetup({ vertex: null, edge: null });
-        pushNotification(err.message || 'Road didn’t land — tap an adjacent edge.');
+        pushNotification(friendlyError(err, 'Road didn’t land — tap an adjacent edge.'));
         return;
       }
       setPendingSetup({ vertex: null, edge: null });
@@ -272,7 +310,7 @@ export function Board({ roomCode, playerId, client, onLeave, spectator = false }
         else if (kind === 'road') await client.call('placeRoad', { edgeKey: key });
         setPendingBuild(null);
       } catch (err) {
-        pushNotification(err.message || 'Cannot build');
+        pushNotification(friendlyError(err, 'Cannot build'));
       }
     }
   }, [client, phase, pendingSetup, pendingBuild, committedSettlement, pushNotification]);
@@ -314,10 +352,11 @@ export function Board({ roomCode, playerId, client, onLeave, spectator = false }
   const winner = phase === 'finished' ? findWinner(players, game?.winner) : null;
 
   return (
-    <main className="relative min-h-dvh bg-surface pb-[calc(88px+env(safe-area-inset-bottom))]" style={{ touchAction: 'pan-y' }}>
+    <main className="relative min-h-dvh bg-surface pb-[calc(88px+env(safe-area-inset-bottom))] pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)]" style={{ touchAction: 'pan-y' }}>
+      <ConnectionPill online={online} />
       {/* Sticky header — backdrop-blur moved to an inner span (iOS Safari
           routing bug on blur-filter containers could swallow touches). */}
-      <header className="sticky top-0 z-30 px-4 pt-[max(12px,env(safe-area-inset-top))] pb-3 bg-surface/96">
+      <header className="sticky top-0 z-30 px-4 pt-[max(12px,env(safe-area-inset-top))] pb-3 bg-surface/95">
         <span aria-hidden="true" className="absolute inset-0 -z-10 backdrop-blur-xl supports-[not(backdrop-filter:blur(0))]:hidden" />
         <div className="flex items-center justify-between gap-3">
           <button type="button" aria-label="Leave" onClick={onLeave} className="rounded-full p-2 text-primary hover:bg-surface-container">
@@ -340,16 +379,17 @@ export function Board({ roomCode, playerId, client, onLeave, spectator = false }
         ) : null}
       </header>
 
-      <section className="relative flex-1 px-2 py-2">
+      <section className="relative flex-1 px-2 py-2" inert={!online || undefined}>
         {game?.hexes ? (
           <div className="mx-auto max-w-[640px]">
             <HexBoard
               game={game}
               playerId={playerId}
               pending={pendingForBoard}
-              onVertexClick={isMyTurn && turnPhase !== 'robber' && turnPhase !== 'discard' ? onVertexClick : undefined}
-              onEdgeClick={isMyTurn && turnPhase !== 'robber' && turnPhase !== 'discard' ? onEdgeClick : undefined}
+              onVertexClick={canPlaceNow ? onVertexClick : undefined}
+              onEdgeClick={canPlaceNow ? onEdgeClick : undefined}
               onHexClick={isRobberTurn ? onHexClick : undefined}
+              highlights={robberHighlights}
             />
           </div>
         ) : (
@@ -357,7 +397,10 @@ export function Board({ roomCode, playerId, client, onLeave, spectator = false }
         )}
       </section>
 
-      <section className="relative z-20 px-4 pb-20">
+      {/* Bottom padding clears the fixed HUD (40 px) and nav (88 px) plus a
+          gap, so the turn card's button is never underneath them (F24). The
+          fixed-height game shell in Phase 3 replaces this. */}
+      <section className="relative z-20 px-4 pb-[calc(136px+env(safe-area-inset-bottom))]">
         <TurnCard
           phase={phase}
           turnPhase={turnPhase}
@@ -368,11 +411,13 @@ export function Board({ roomCode, playerId, client, onLeave, spectator = false }
           pendingBuild={pendingBuild}
           hasPending={hasPending}
           currentName={players[currentIndex]?.name}
-          lastRoll={lastRoll}
+          rollLine={rollSummary(game, myIndex)}
           hasRolled={!!game?.hasRolledThisTurn}
           onRoll={rollDice}
           onEndTurn={endTurn}
-          onConfirm={confirmPlacement}
+          onConfirm={() => runAction(confirmPlacement)}
+          locked={locked}
+          busy={inFlight}
           onReset={resetPending}
         />
       </section>
@@ -390,6 +435,7 @@ export function Board({ roomCode, playerId, client, onLeave, spectator = false }
       ) : null}
 
       {activeTab === 'trade' ? (
+        <div inert={!online || undefined}>
         <TradePanel
           me={me}
           game={game}
@@ -401,6 +447,7 @@ export function Board({ roomCode, playerId, client, onLeave, spectator = false }
           onClose={() => setActiveTab('board')}
           pushNotification={pushNotification}
         />
+        </div>
       ) : null}
 
       {shouldShowTradeDialog(game?.tradeOffer, myIndex, playerId) ? (
@@ -410,9 +457,11 @@ export function Board({ roomCode, playerId, client, onLeave, spectator = false }
           me={me}
           client={client}
           pushNotification={pushNotification}
+          locked={!online}
         />
       ) : null}
       {activeTab === 'cards' ? (
+        <div inert={!online || undefined}>
         <DevCardPanel
           me={me}
           game={game}
@@ -423,6 +472,7 @@ export function Board({ roomCode, playerId, client, onLeave, spectator = false }
           onClose={() => setActiveTab('board')}
           pushNotification={pushNotification}
         />
+        </div>
       ) : null}
       {activeTab === 'status' ? (
         <StatusPanel
@@ -436,6 +486,7 @@ export function Board({ roomCode, playerId, client, onLeave, spectator = false }
 
       {isMyTurn && (game?.yearOfPlentyPicks ?? 0) > 0 ? (
         <YearOfPlentyPicker
+          locked={!online}
           remaining={game.yearOfPlentyPicks}
           client={client}
           pushNotification={pushNotification}
@@ -488,10 +539,11 @@ export function Board({ roomCode, playerId, client, onLeave, spectator = false }
         <DiscardDialog
           required={myDiscardInfo.cardsToDiscard}
           resources={me.resources}
-          onSubmit={async (picks) => {
+          locked={locked}
+          onSubmit={(picks) => runAction(async () => {
             try { await client.call('discardCards', { resources: picks }); }
-            catch (err) { pushNotification(err.message || 'Discard failed'); }
-          }}
+            catch (err) { pushNotification(friendlyError(err, 'Discard failed')); }
+          })}
         />
       ) : null}
     </main>
@@ -510,12 +562,14 @@ function TurnCard({
   pendingBuild,
   hasPending,
   currentName,
-  lastRoll,
+  rollLine,
   hasRolled,
   onRoll,
   onEndTurn,
   onConfirm,
   onReset,
+  locked = false,
+  busy = false,
 }) {
   const phaseLabel =
     phase === 'setup' ? 'Preparing for Settlement' :
@@ -570,37 +624,133 @@ function TurnCard({
       {warning ? (
         <p className="text-xs font-semibold text-secondary">{warning}</p>
       ) : null}
-      {lastRoll?.total ? (
-        <p className="text-sm text-on-surface-variant">
-          Last roll: <span className="font-extrabold text-primary">{lastRoll.total}</span>
-        </p>
-      ) : null}
+      {/* This turn's dice, from the game state (survives reloads, never
+          shows last turn's roll). Polite live region: screen readers hear
+          each roll without interrupting. */}
+      <p className="min-h-[1.25rem] text-sm font-semibold text-on-surface-variant" aria-live="polite" data-testid="roll-line">
+        {rollLine?.total != null ? (
+          <>
+            {rollLine.text.slice(0, rollLine.text.lastIndexOf(String(rollLine.total)))}
+            <span className="font-extrabold text-primary">{rollLine.total}</span>
+          </>
+        ) : (rollLine?.text ?? '')}
+      </p>
 
       {/* Confirm + Reset appear whenever there's a pending placement (#7). */}
       {isMyTurn && hasPending ? (
         <div className="flex w-full gap-2">
           <Button
             className="flex-1"
-            icon={<Icons.Check size={16} />}
+            icon={busy ? <Spinner /> : <Icons.Check size={16} />}
             onClick={onConfirm}
-            disabled={confirmDisabled}
+            disabled={confirmDisabled || locked}
           >
             Confirm
           </Button>
-          <Button className="flex-1" variant="secondary" onClick={onReset}>Reset</Button>
+          <Button className="flex-1" variant="secondary" onClick={onReset} disabled={locked}>Reset</Button>
         </div>
       ) : null}
 
       {isMyTurn && phase === 'playing' && turnPhase === 'roll' && !hasPending ? (
-        <Button className="w-full" icon={<Icons.Dice size={18} />} onClick={onRoll}>Roll the Dice</Button>
+        <Button className="w-full" icon={busy ? <Spinner /> : <Icons.Dice size={18} />} onClick={onRoll} disabled={locked}>
+          Roll the Dice
+        </Button>
       ) : null}
 
       {isMyTurn && phase === 'playing' && turnPhase === 'main' && !hasPending ? (
-        <Button className="w-full" variant="secondary" icon={<Icons.Check size={16} />} onClick={onEndTurn} disabled={!hasRolled}>
-          End Turn
-        </Button>
+        <ArmedEndTurn onEndTurn={onEndTurn} disabled={!hasRolled || locked} busy={busy} />
       ) : null}
     </Card>
+  );
+}
+
+function Spinner() {
+  return (
+    <span
+      aria-hidden="true"
+      className="inline-block h-4 w-4 animate-spin rounded-full border-2 border-current border-t-transparent motion-reduce:animate-none"
+    />
+  );
+}
+
+/**
+ * End Turn ignores taps for its first 500 ms on screen (U37). It appears in
+ * the spot Roll and Confirm just occupied, so a double tap would otherwise
+ * end the turn before the player could build. A thin bar fills while it arms
+ * so the button reads as "arming", not broken.
+ */
+const END_TURN_ARM_MS = 500;
+function ArmedEndTurn({ onEndTurn, disabled, busy }) {
+  const [armed, setArmed] = useState(false);
+  const [filling, setFilling] = useState(false);
+  useEffect(() => {
+    const raf = requestAnimationFrame(() => setFilling(true));
+    const t = setTimeout(() => setArmed(true), END_TURN_ARM_MS);
+    return () => { cancelAnimationFrame(raf); clearTimeout(t); };
+  }, []);
+  return (
+    <div className="flex w-full flex-col gap-1">
+      <Button
+        className="w-full"
+        variant="secondary"
+        icon={busy ? <Spinner /> : <Icons.Check size={16} />}
+        onClick={armed ? onEndTurn : undefined}
+        disabled={disabled}
+        aria-disabled={!armed || disabled}
+      >
+        End Turn
+      </Button>
+      <span aria-hidden="true" className="mx-auto h-0.5 w-full overflow-hidden rounded-full bg-surface-high">
+        <span
+          className="block h-full bg-secondary/40 transition-[width] ease-linear motion-reduce:transition-none"
+          style={{ width: filling ? '100%' : '0%', transitionDuration: `${END_TURN_ARM_MS}ms` }}
+        />
+      </span>
+    </div>
+  );
+}
+
+/**
+ * Shown when this phone's seat is not bound on the server (U21): after 2 s
+ * unbound, so a quick reconnect never flashes it. Offers Reload after 30 s.
+ */
+function ConnectionPill({ online }) {
+  const [shown, setShown] = useState(false);
+  const [stale, setStale] = useState(false);
+  const [netOnline, setNetOnline] = useState(typeof navigator === 'undefined' ? true : navigator.onLine);
+  useEffect(() => {
+    const up = () => setNetOnline(true);
+    const down = () => setNetOnline(false);
+    window.addEventListener('online', up);
+    window.addEventListener('offline', down);
+    return () => { window.removeEventListener('online', up); window.removeEventListener('offline', down); };
+  }, []);
+  useEffect(() => {
+    if (online) { setShown(false); setStale(false); return undefined; }
+    const a = setTimeout(() => setShown(true), 2000);
+    const b = setTimeout(() => setStale(true), 30_000);
+    return () => { clearTimeout(a); clearTimeout(b); };
+  }, [online]);
+  if (!shown) return null;
+  return (
+    <div
+      role="status"
+      className="fixed inset-x-0 top-[calc(env(safe-area-inset-top,0px)+8px)] z-[70] flex justify-center px-4 pointer-events-none"
+    >
+      <div className="pointer-events-auto flex items-center gap-3 rounded-full bg-on-surface px-4 py-2 text-sm font-semibold text-surface shadow-ambient">
+        <span className="inline-block h-2.5 w-2.5 rounded-full bg-tertiary-container animate-pulse motion-reduce:animate-none" aria-hidden="true" />
+        <span>{netOnline ? 'Reconnecting… your seat is safe' : "You're offline. Your seat is safe."}</span>
+        {stale ? (
+          <button
+            type="button"
+            onClick={() => window.location.reload()}
+            className="min-h-[36px] rounded-full bg-surface px-3 text-xs font-extrabold text-on-surface"
+          >
+            Reload
+          </button>
+        ) : null}
+      </div>
+    </div>
   );
 }
 
@@ -772,7 +922,7 @@ function TradePanel({ me, game, client, isMyTurn, turnPhase, phase, myIndex, onC
       setGetResource(null);
       onClose();
     } catch (err) {
-      pushNotification(err.message || 'Trade failed');
+      pushNotification(friendlyError(err, 'Trade failed'));
     } finally {
       setBusy(false);
     }
@@ -957,7 +1107,7 @@ function PlayerTradeSection({ me, game, client, myIndex, tradable, onClose, push
       setOffer({ ...EMPTY });
       setRequest({ ...EMPTY });
     } catch (err) {
-      pushNotification(err.message || 'Could not propose');
+      pushNotification(friendlyError(err, 'Could not propose'));
     } finally {
       setBusy(false);
     }
@@ -966,7 +1116,7 @@ function PlayerTradeSection({ me, game, client, myIndex, tradable, onClose, push
   const cancel = async () => {
     setBusy(true);
     try { await client.call('cancelTrade'); }
-    catch (err) { pushNotification(err.message || 'Could not cancel'); }
+    catch (err) { pushNotification(friendlyError(err, 'Could not cancel')); }
     finally { setBusy(false); }
   };
 
@@ -1064,7 +1214,7 @@ function describeBundle(bundle) {
 
 // ---------- Incoming trade modal (renders for all non-proposers) --------
 
-function IncomingTradeModal({ offer, from, me, client, pushNotification }) {
+function IncomingTradeModal({ offer, from, me, client, pushNotification, locked = false }) {
   const [busy, setBusy] = useState(false);
   const canAccept = RESOURCE_ORDER.every(
     (r) => (me?.resources?.[r] ?? 0) >= (offer.request?.[r] ?? 0)
@@ -1072,7 +1222,7 @@ function IncomingTradeModal({ offer, from, me, client, pushNotification }) {
   const respond = async (accept) => {
     setBusy(true);
     try { await client.call('respondToTrade', { accept }); }
-    catch (err) { pushNotification(err.message || 'Trade response failed'); }
+    catch (err) { pushNotification(friendlyError(err, 'Trade response failed')); }
     finally { setBusy(false); }
   };
   return createPortal(
@@ -1092,8 +1242,8 @@ function IncomingTradeModal({ offer, from, me, client, pushNotification }) {
           ) : null}
         </div>
         <div className="flex justify-end gap-2">
-          <Button variant="secondary" disabled={busy} onClick={() => respond(false)}>Decline</Button>
-          <Button disabled={busy || !canAccept} onClick={() => respond(true)}>Accept</Button>
+          <Button variant="secondary" disabled={busy || locked} onClick={() => respond(false)}>Decline</Button>
+          <Button disabled={busy || locked || !canAccept} onClick={() => respond(true)}>Accept</Button>
         </div>
       </Card>
     </div>,
@@ -1233,7 +1383,7 @@ function DevCardPanel({ me, game, client, isMyTurn, turnPhase, phase, onClose, p
     if (!canBuy) return;
     setBusy(true);
     try { await client.call('buyDevCard'); }
-    catch (err) { pushNotification(err.message || 'Buy failed'); }
+    catch (err) { pushNotification(friendlyError(err, 'Buy failed')); }
     finally { setBusy(false); }
   };
 
@@ -1244,7 +1394,7 @@ function DevCardPanel({ me, game, client, isMyTurn, turnPhase, phase, onClose, p
       await client.call('playDevCard', { cardType, params });
       if (cardType === 'roadBuilding' || cardType === 'knight') onClose();
     } catch (err) {
-      pushNotification(err.message || 'Play failed');
+      pushNotification(friendlyError(err, 'Play failed'));
     } finally {
       setBusy(false);
     }
@@ -1371,12 +1521,12 @@ function DevCardPanel({ me, game, client, isMyTurn, turnPhase, phase, onClose, p
 
 // ---------- Year of Plenty picker (auto-opens) --------------------------
 
-function YearOfPlentyPicker({ remaining, client, pushNotification }) {
+function YearOfPlentyPicker({ remaining, client, pushNotification, locked = false }) {
   const [busy, setBusy] = useState(false);
   const pick = async (resource) => {
     setBusy(true);
     try { await client.call('yearOfPlentyPick', { resource }); }
-    catch (err) { pushNotification(err.message || 'Pick failed'); }
+    catch (err) { pushNotification(friendlyError(err, 'Pick failed')); }
     finally { setBusy(false); }
   };
   return createPortal(
@@ -1393,7 +1543,7 @@ function YearOfPlentyPicker({ remaining, client, pushNotification }) {
               <button
                 key={r}
                 type="button"
-                disabled={busy}
+                disabled={busy || locked}
                 onClick={() => pick(r)}
                 className="flex flex-col items-center gap-1 rounded-md bg-surface-high px-2 py-3 text-xs font-bold text-on-surface hover:bg-surface-highest disabled:opacity-40"
               >
@@ -1724,7 +1874,7 @@ function ModalOverlay({ children, onClose }) {
 
 // ---------- Discard dialog ---------------------------------------------
 
-function DiscardDialog({ required, resources, onSubmit }) {
+function DiscardDialog({ required, resources, onSubmit, locked = false }) {
   const [picks, setPicks] = useState(() =>
     Object.fromEntries(RESOURCE_ORDER.map((r) => [r, 0]))
   );
@@ -1782,7 +1932,7 @@ function DiscardDialog({ required, resources, onSubmit }) {
           <span className="text-sm text-on-surface-variant">
             Picked <span className="font-bold text-on-surface">{total}</span> / {required}
           </span>
-          <Button disabled={!canSubmit} onClick={() => onSubmit(picks)}>Confirm</Button>
+          <Button disabled={!canSubmit || locked} onClick={() => onSubmit(picks)}>Confirm</Button>
         </div>
       </Card>
     </div>,
