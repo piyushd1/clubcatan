@@ -88,3 +88,29 @@ export function rollSummary(game, myIndex) {
   if (mine && game.turnPhase === 'roll') return { text: 'Roll to start your turn', total: null };
   return null;
 }
+
+/** Display names for the five resources, as the cards are labelled. */
+export const RESOURCE_LABELS = {
+  brick: 'Brick',
+  lumber: 'Wood',
+  wool: 'Sheep',
+  grain: 'Hay',
+  ore: 'Ore',
+};
+
+const label = (r) => RESOURCE_LABELS[r] ?? r;
+
+/**
+ * Toast for a roll the bank couldn't fully pay (F12). Official shortage
+ * rule: nobody gets a resource the bank can't cover for everyone, unless a
+ * single player is owed it, who takes what's left.
+ */
+export function bankShortageMessage(msg) {
+  const parts = (msg?.shortages ?? []).map((s) =>
+    s.paid > 0
+      ? `only ${s.paid} ${label(s.resource)} left, so that's all that was paid`
+      : `not enough ${label(s.resource)} for everyone, so nobody got any`
+  );
+  if (!parts.length) return null;
+  return `Bank ran short: ${parts.join('; ')}.`;
+}

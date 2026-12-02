@@ -7,7 +7,7 @@ import { Icons, ResourceIcons } from '../components/ui/icons';
 import { HexBoard } from '../components/board/HexBoard';
 import { TerrainHexBadge } from '../components/board/TerrainSymbol';
 import { isVertexOnEdge } from '../lib/hex-math';
-import { factionBgForSeat, factionForSeat, findWinner, rollSummary, shouldShowTradeDialog } from '../lib/game-ui';
+import { RESOURCE_LABELS, factionBgForSeat, factionForSeat, findWinner, rollSummary, shouldShowTradeDialog } from '../lib/game-ui';
 
 const RESOURCE_ORDER = ['brick', 'lumber', 'wool', 'grain', 'ore'];
 const RESOURCE_TINTS = {
@@ -16,13 +16,6 @@ const RESOURCE_TINTS = {
   wool: 'primary',
   grain: 'tertiary',
   ore: 'neutral',
-};
-const RESOURCE_LABELS = {
-  brick: 'Brick',
-  lumber: 'Wood',
-  wool: 'Sheep',
-  grain: 'Hay',
-  ore: 'Ore',
 };
 
 // Compact 3-letter labels for the always-visible HUD — keeps all five resource
@@ -907,6 +900,7 @@ function TradePanel({ me, game, client, isMyTurn, turnPhase, phase, myIndex, onC
     giveResource &&
     getResource &&
     giveResource !== getResource &&
+    (game?.bank?.[getResource] ?? 1) > 0 &&
     (resources[giveResource] ?? 0) >= (giveRatio ?? 4);
 
   const submit = async () => {
@@ -1007,6 +1001,7 @@ function TradePanel({ me, game, client, isMyTurn, turnPhase, phase, myIndex, onC
                   label="I want"
                   selected={getResource}
                   onSelect={setGetResource}
+                  bank={game?.bank}
                   disabled={!tradable}
                 />
                 {giveResource && getResource && giveResource !== getResource ? (
@@ -1251,7 +1246,7 @@ function IncomingTradeModal({ offer, from, me, client, pushNotification, locked 
   );
 }
 
-function TradeRow({ label, selected, onSelect, resources, ratios, disabled }) {
+function TradeRow({ label, selected, onSelect, resources, ratios, bank, disabled }) {
   return (
     <div>
       <p className="text-xs font-bold uppercase tracking-wider text-on-surface/60 mb-2">{label}</p>
@@ -1261,16 +1256,18 @@ function TradeRow({ label, selected, onSelect, resources, ratios, disabled }) {
           const active = selected === r;
           const count = resources?.[r];
           const ratio = ratios?.[r];
+          const left = bank?.[r];
+          const empty = left === 0; // the bank has none to give (F12)
           return (
             <button
               key={r}
               type="button"
-              disabled={disabled}
+              disabled={disabled || empty}
               onClick={() => onSelect(active ? null : r)}
               className={[
                 'flex flex-col items-center gap-0.5 rounded-md px-2 py-2 text-xs font-bold transition-all',
                 active ? 'bg-primary text-on-primary shadow-ambient -translate-y-0.5' : 'bg-surface-high text-on-surface',
-                disabled ? 'opacity-40 cursor-not-allowed' : 'cursor-pointer hover:bg-surface-highest',
+                disabled || empty ? 'opacity-40 cursor-not-allowed' : 'cursor-pointer hover:bg-surface-highest',
               ].join(' ')}
             >
               <span aria-hidden="true" className={active ? 'text-on-primary' : HUD_TINTS[r] ?? ''}>
@@ -1279,6 +1276,7 @@ function TradeRow({ label, selected, onSelect, resources, ratios, disabled }) {
               <span className="uppercase tracking-wider">{RESOURCE_LABELS[r]}</span>
               {count !== undefined ? <span className="text-[10px] opacity-80">have {count}</span> : null}
               {ratio !== undefined ? <span className="text-[10px] opacity-80">{ratio}:1</span> : null}
+              {left !== undefined ? <span className="text-[10px] opacity-80">{empty ? 'bank empty' : `bank ${left}`}</span> : null}
             </button>
           );
         })}

@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 import { create as mutate } from 'mutative';
+import { bankShortageMessage } from '../lib/game-ui';
 
 /**
  * Per-player game view from the server (authoritative).
@@ -54,6 +55,11 @@ export const useGameStore = create((set, get) => ({
     }
     if (msg.type === 'error') {
       get().pushNotification(msg.message || 'Unknown error');
+      return;
+    }
+    if (msg.type === 'bankShortage') {
+      const text = bankShortageMessage(msg);
+      if (text) get().pushNotification(text);
       return;
     }
     if (msg.type === 'tradeVoided') {

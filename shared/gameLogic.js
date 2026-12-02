@@ -127,6 +127,27 @@ function sumResources(map) {
 }
 
 /**
+ * The bank (F12). Official supply: 19 cards of each resource, 24 with the
+ * 5-6 player extension. Every card is either in the bank or in a hand, so
+ * the bank is derived from the hands instead of being stored: discards,
+ * builds and bank trades put cards back automatically.
+ */
+export function bankSupply(game) {
+  return game.isExtended ? 24 : 19;
+}
+
+/** Cards of each resource left in the bank. */
+export function bankCounts(game) {
+  const supply = bankSupply(game);
+  const out = {};
+  for (const r of RESOURCE_KEYS) {
+    const held = game.players.reduce((n, p) => n + (p.resources?.[r] ?? 0), 0);
+    out[r] = Math.max(0, supply - held);
+  }
+  return out;
+}
+
+/**
  * Every in-game action requires an active game. Returns a failure result for
  * lobby ('waiting') and ended ('finished') games, or null when the game is live.
  */
@@ -1095,9 +1116,9 @@ export function rollDice(game, playerId) {
     return { success: true, roll: game.diceRoll, resourceGains: null };
   } else {
     // Distribute resources
-    const gains = distributeResources(game, total);
+    const { gains, shortages } = distributeResources(game, total);
     game.turnPhase = 'main';
-    return { success: true, roll: game.diceRoll, resourceGains: gains };
+    return { success: true, roll: game.diceRoll, resourceGains: gains, shortages };
   }
 }
 
@@ -1111,10 +1132,10 @@ export function rollDice(game, playerId) {
  * IMPORTANT: Uses hex-vertex deduplication to prevent double-counting
  * but allows a settlement at intersection of 2 same-resource hexes to get both.
  * 
- * @returns Object mapping playerIndex to resources gained
+ * @returns { gains: playerIndex -> resources paid, shortages: [{ resource, owed, paid }] }
  */
 function distributeResources(game, roll) {
-  // Track what each player receives
+  // What each player is owed. Paid out below, subject to the bank.
   const gains = {};
   game.players.forEach((_, idx) => {
     gains[idx] = { brick: 0, lumber: 0, wool: 0, grain: 0, ore: 0 };
@@ -1139,16 +1160,34 @@ function distributeResources(game, roll) {
           if (processedHexVertices.has(hexVertexKey)) continue;
           processedHexVertices.add(hexVertexKey);
           
-          const player = game.players[buildingInfo.owner];
           const amount = buildingInfo.type === 'city' ? 2 : 1;
-          player.resources[hex.resource] += amount;
           gains[buildingInfo.owner][hex.resource] += amount;
         }
       }
     }
   });
   
-  return gains;
+  // Shortage rule (official): if the bank can't pay everyone owed a
+  // resource, nobody gets it, unless only one player is owed it, who then
+  // takes what is left.
+  const bank = bankCounts(game);
+  const shortages = [];
+  for (const r of RESOURCE_KEYS) {
+    const owed = Object.keys(gains).filter((i) => gains[i][r] > 0);
+    const total = owed.reduce((n, i) => n + gains[i][r], 0);
+    if (total === 0 || total <= bank[r]) continue;
+    if (owed.length === 1) {
+      gains[owed[0]][r] = bank[r];
+      shortages.push({ resource: r, owed: total, paid: bank[r] });
+    } else {
+      for (const i of owed) gains[i][r] = 0;
+      shortages.push({ resource: r, owed: total, paid: 0 });
+    }
+  }
+  for (const [i, g] of Object.entries(gains)) {
+    for (const r of RESOURCE_KEYS) game.players[i].resources[r] += g[r];
+  }
+  return { gains, shortages };
 }
 
 /** 
@@ -1402,7 +1441,7 @@ function giveInitialResources(game, vKey, playerIndex) {
   
   adjacentHexes.forEach(({ hq, hr }) => {
     const hex = game.hexes[hexKey(hq, hr)];
-    if (hex && hex.resource) {
+    if (hex && hex.resource && bankCounts(game)[hex.resource] > 0) {
       player.resources[hex.resource]++;
     }
   });
@@ -1786,6 +1825,10 @@ export function yearOfPlentyPick(game, playerId, resource) {
     return { success: false, error: `Invalid resource: ${resource}` };
   }
   
+  if (bankCounts(game)[resource] < 1) {
+    return { success: false, error: `The bank has no ${resource} left` };
+  }
+  
   const player = game.players[playerIndex];
   player.resources[resource]++;
   game.yearOfPlentyPicks--;
@@ -1884,6 +1927,10 @@ export function bankTrade(game, playerId, giveResource, giveAmount, getResource)
   
   if (player.resources[giveResource] < giveAmount) {
     return { success: false, error: 'Not enough resources' };
+  }
+  
+  if (bankCounts(game)[getResource] < 1) {
+    return { success: false, error: `The bank has no ${getResource} left` };
   }
   
   player.resources[giveResource] -= giveAmount;
@@ -2543,6 +2590,7 @@ export function getPlayerView(game, playerId) {
     myIndex: playerIndex,
     myPorts: getPlayerPorts(game, playerIndex),
     tradeRatios,
+    bank: bankCounts(game),
     hasRolledThisTurn: game.hasRolledThisTurn
   };
 }

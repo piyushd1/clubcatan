@@ -10,6 +10,7 @@ import {
   findWinner,
   shouldShowTradeDialog,
   rollSummary,
+  bankShortageMessage,
 } from './src/lib/game-ui.js';
 import { describeEntryError, isRoomTaken, OFFLINE_HINT } from './src/lib/entry-errors.js';
 
@@ -86,6 +87,12 @@ assert(line({ ...rolled, players: [] }, 0) === 'Someone rolled 3 + 5 = 8', 'unkn
 assert(rollSummary(null, 0) === null, 'no game: nothing');
 assert(rollSummary(rolled, 0).total === 8, 'total is returned for bolding');
 assert(rollSummary({ ...base, currentPlayerIndex: 0, turnPhase: 'roll', diceRoll: null }, 0).total === null, 'the prompt has no total');
+
+console.log('\nbankShortageMessage (F12)');
+assert(bankShortageMessage({ shortages: [{ resource: 'ore', owed: 2, paid: 0 }] }) === 'Bank ran short: not enough Ore for everyone, so nobody got any.', 'nobody paid');
+assert(bankShortageMessage({ shortages: [{ resource: 'grain', owed: 2, paid: 1 }] }) === "Bank ran short: only 1 Hay left, so that's all that was paid.", 'single player partly paid');
+assert(/Ore.*; .*Wood/.test(bankShortageMessage({ shortages: [{ resource: 'ore', owed: 3, paid: 0 }, { resource: 'lumber', owed: 2, paid: 0 }] })), 'two resources in one line');
+assert(bankShortageMessage({ shortages: [] }) === null && bankShortageMessage(null) === null, 'nothing to say: null');
 
 console.log(`\n${passed} passed, ${failed} failed\n`);
 process.exit(failed ? 1 : 0);

@@ -460,6 +460,11 @@ const HANDLERS = {
           });
         }
       }
+      if (result.shortages?.length) {
+        // The bank couldn't pay everyone (F12); say so instead of leaving
+        // players wondering why a roll paid nothing.
+        this.broadcast({ type: 'bankShortage', fromRoll: result.roll.total, shortages: result.shortages });
+      }
       await this.persist();
       this.broadcastGameState();
     }

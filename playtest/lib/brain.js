@@ -294,7 +294,9 @@ export class Brain {
     const goalCost = COSTS[goal];
     const need = missing(resources, goalCost);
     const needKeys = Object.keys(need);
-    if (needKeys.length > 0) {
+    // Only ask the bank for what it still holds (finite bank, F12).
+    const want = needKeys.find((r) => (view.bank?.[r] ?? 1) > 0);
+    if (want) {
       for (const give of RES) {
         if (needKeys.includes(give)) continue;
         const ratio = view.tradeRatios?.[give] ?? 4;
@@ -302,7 +304,7 @@ export class Brain {
         if ((resources[give] || 0) - reserve >= ratio) {
           return {
             type: 'bankTrade',
-            payload: { giveResource: give, giveAmount: ratio, getResource: needKeys[0] },
+            payload: { giveResource: give, giveAmount: ratio, getResource: want },
           };
         }
       }
@@ -358,7 +360,8 @@ export class Brain {
     for (const give of RES) {
       const ratio = view.tradeRatios?.[give] ?? 4;
       if ((resources[give] || 0) >= ratio) {
-        const gets = RES.filter((r) => r !== give);
+        const gets = RES.filter((r) => r !== give && (view.bank?.[r] ?? 1) > 0);
+        if (!gets.length) continue;
         actions.push({
           type: 'bankTrade',
           payload: { giveResource: give, giveAmount: ratio, getResource: this.pick(gets) },
