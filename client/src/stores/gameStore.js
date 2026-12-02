@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 import { create as mutate } from 'mutative';
+import { bankShortageMessage, devCardMessage, turnOrderMessage } from '../lib/game-ui';
 
 /**
  * Per-player game view from the server (authoritative).
@@ -56,6 +57,25 @@ export const useGameStore = create((set, get) => ({
       get().pushNotification(msg.message || 'Unknown error');
       return;
     }
+    if (msg.type === 'gameStarted') {
+      // Seats are shuffled at start; say who goes when (U10).
+      const g = get().game;
+      const myId = g?.players?.[g?.myIndex]?.id;
+      const text = turnOrderMessage(msg.turnOrder, myId);
+      if (text) get().pushNotification(text);
+      return;
+    }
+    if (msg.type === 'devCardPlayed') {
+      const g = get().game;
+      const text = devCardMessage(g, msg, g?.players?.[g?.myIndex]?.id);
+      if (text) get().pushNotification(text);
+      return;
+    }
+    if (msg.type === 'bankShortage') {
+      const text = bankShortageMessage(msg);
+      if (text) get().pushNotification(text);
+      return;
+    }
     if (msg.type === 'tradeVoided') {
       // The offer itself disappears with the gameState that follows.
       get().pushNotification(`Offer withdrawn: ${msg.reason || 'it can no longer be covered'}`);
@@ -102,12 +122,10 @@ export const useGameStore = create((set, get) => ({
         case 'playerJoined':
         case 'playerDisconnected':
         case 'playerReconnected':
-        case 'gameStarted':
         case 'boardShuffled':
         case 'settlementPlaced':
         case 'roadPlaced':
         case 'cityBuilt':
-        case 'devCardPlayed':
         case 'tradeProposed':
         case 'tradeAccepted':
         case 'tradeDeclined':

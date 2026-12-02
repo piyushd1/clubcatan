@@ -9,6 +9,7 @@ import {
 } from '../../lib/hex-math';
 import { TerrainSymbol } from './TerrainSymbol';
 import { TerrainTile, TerrainTileDefs } from './TerrainTile';
+import { colorSeat } from '../../lib/game-ui';
 
 /**
  * Static pointy-top Catan board, driven by the server `gameState`.
@@ -65,6 +66,8 @@ export function HexBoard({ game, playerId, highlights, pending, onVertexClick, o
 
   const robberHex = game.robber ? game.hexes[game.robber] : null;
   const myIndex = game.players?.findIndex((p) => p.id === playerId) ?? -1;
+  // Pieces are drawn in their owner's lobby colour, not by seat (U10).
+  const colorOf = (seat) => colorSeat(game.players?.[seat], seat ?? 0);
 
   return (
     <svg
@@ -107,7 +110,7 @@ export function HexBoard({ game, playerId, highlights, pending, onVertexClick, o
       {/* GROUP-B: roads (rendered below vertices so settlement icons overlap road ends cleanly) */}
       <g>
         {roads.map(([eKey, e]) => (
-          <Road key={eKey} eKey={eKey} ownerIndex={e.owner} />
+          <Road key={eKey} eKey={eKey} ownerIndex={colorOf(e.owner)} />
         ))}
       </g>
 
@@ -131,7 +134,7 @@ export function HexBoard({ game, playerId, highlights, pending, onVertexClick, o
       {/* GROUP-E: settlements + cities */}
       <g>
         {settlements.map(([vKey, v]) => (
-          <Building key={vKey} vKey={vKey} v={v} />
+          <Building key={vKey} vKey={vKey} v={v} colorIndex={colorOf(v.owner)} />
         ))}
       </g>
 
@@ -140,11 +143,11 @@ export function HexBoard({ game, playerId, highlights, pending, onVertexClick, o
         <GhostBuilding
           vKey={pending.vertex}
           kind={pending.vertexKind ?? 'settlement'}
-          ownerIndex={pending.ownerIndex ?? 0}
+          ownerIndex={colorOf(pending.ownerIndex ?? 0)}
         />
       ) : null}
       {pending?.edge ? (
-        <GhostRoad eKey={pending.edge} ownerIndex={pending.ownerIndex ?? 0} />
+        <GhostRoad eKey={pending.edge} ownerIndex={colorOf(pending.ownerIndex ?? 0)} />
       ) : null}
 
       {/* GROUP-F: interactive overlay (edges first so vertex hit-discs win on overlap) */}
@@ -442,11 +445,11 @@ const Road = memo(function Road({ eKey, ownerIndex }) {
 
 // ---------- Building (settlement or city) -----------------------------------
 
-const Building = memo(function Building({ vKey, v }) {
+const Building = memo(function Building({ vKey, v, colorIndex }) {
   const parsed = parseVertexKey(vKey);
   if (!parsed) return null;
   const { x, y } = vertexPixel(parsed.q, parsed.r, parsed.dir, HEX.SIZE);
-  const color = FACTION_COLORS[v.owner ?? 0];
+  const color = FACTION_COLORS[colorIndex ?? v.owner ?? 0];
   const isCity = v.building === 'city';
   const s = HEX.SIZE * (isCity ? 0.22 : 0.18);
 

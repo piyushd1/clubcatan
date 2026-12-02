@@ -106,8 +106,10 @@ export class ClubCatanServer extends Server {
       return this.sendTo(sender, { type: 'error', message: 'Invalid JSON' });
     }
     const { type, ackId, payload } = msg || {};
-    const handler = HANDLERS[type];
-    if (!handler) return this.ack(sender, ackId, false, `Unknown message type: ${type}`);
+    // Own keys only (F34): 'toString', 'constructor', '__proto__' and other
+    // Object.prototype names are unknown types, answered like any other.
+    const handler = typeof type === 'string' && Object.hasOwn(HANDLERS, type) ? HANDLERS[type] : null;
+    if (!handler) return this.ack(sender, ackId, false, `Unknown message type: ${String(type)}`);
     // Shape-check and sanitise the payload before any game code sees it.
     const checked = validate(type, payload);
     if (!checked.ok) return this.ack(sender, ackId, false, checked.error);
@@ -460,6 +462,11 @@ const HANDLERS = {
           });
         }
       }
+      if (result.shortages?.length) {
+        // The bank couldn't pay everyone (F12); say so instead of leaving
+        // players wondering why a roll paid nothing.
+        this.broadcast({ type: 'bankShortage', fromRoll: result.roll.total, shortages: result.shortages });
+      }
       await this.persist();
       this.broadcastGameState();
     }
@@ -504,9 +511,12 @@ const HANDLERS = {
     const playerId = this.requirePlayer(conn, ackId);
     const game = this.requireGame(conn, ackId);
     if (!playerId || !game) return;
+    const priorLongestRoad = game.longestRoadPlayer;
     const result = GameLogic.placeSettlement(game, playerId, vertexKey);
     if (result.success) {
       this.broadcast({ type: 'settlementPlaced', vertexKey, playerId });
+      // A settlement can cut someone's road and move Longest Road (F06).
+      this.maybeBroadcastAchievement('longestRoad', priorLongestRoad, game.longestRoadPlayer);
       await this.persist();
       this.broadcastGameState();
     }
@@ -565,20 +575,9 @@ const HANDLERS = {
     const priorLargestArmy = game.largestArmyPlayer;
     const result = GameLogic.playDevCard(game, playerId, cardType, params);
     if (result.success) {
-      this.broadcast({ type: 'devCardPlayed', cardType, playerId });
+      // What the card did, so every phone can say it (U34).
+      this.broadcast({ type: 'devCardPlayed', cardType, playerId, ...(result.played ?? {}) });
       this.maybeBroadcastAchievement('largestArmy', priorLargestArmy, game.largestArmyPlayer);
-      await this.persist();
-      this.broadcastGameState();
-    }
-    this.ack(conn, ackId, result.success, result.success ? result : result.error);
-  },
-
-  async yearOfPlentyPick(conn, { resource }, ackId) {
-    const playerId = this.requirePlayer(conn, ackId);
-    const game = this.requireGame(conn, ackId);
-    if (!playerId || !game) return;
-    const result = GameLogic.yearOfPlentyPick(game, playerId, resource);
-    if (result.success) {
       await this.persist();
       this.broadcastGameState();
     }
@@ -683,11 +682,14 @@ const HANDLERS = {
     const playerId = this.requirePlayer(conn, ackId);
     const game = this.requireGame(conn, ackId);
     if (!playerId || !game) return;
+    const turnOwnerId = game.players[game.currentPlayerIndex]?.id;
     const result = GameLogic.endSpecialBuild(game, playerId);
     if (result.success) {
       if (result.specialBuildingPhaseEnded) {
         this.broadcast({ type: 'specialBuildingPhaseEnded' });
-        this.broadcast({ type: 'turnEnded', playerId });
+        // The turn that ended belongs to the player who rolled, not to the
+        // last Special Building slot (F31).
+        this.broadcast({ type: 'turnEnded', playerId: turnOwnerId });
       } else {
         this.broadcast({
           type: 'specialBuildNext',

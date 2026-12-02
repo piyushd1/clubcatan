@@ -125,14 +125,14 @@ function testPhaseGuards() {
     assert(game.hostId === 'A', 'hostId is the creator regardless of seat shuffle');
   }
 
-  log('\n--- removePlayer: lobby only, recolours seats, hands host on (F04) ---', 'magenta');
+  log('\n--- removePlayer: lobby only, keeps colours, hands host on (F04, U10) ---', 'magenta');
   {
     const game = lobbyGame();
     const r = GameLogic.removePlayer(game, 'A');
     assert(r.success && !r.empty, 'host can leave the lobby');
     assert(game.players.map((p) => p.id).join(',') === 'B,C', 'seat removed');
     assert(game.hostId === 'B', 'host passes to the next seat');
-    assert(game.players[0].color === GameLogic.PLAYER_COLORS[0] && game.players[1].color === GameLogic.PLAYER_COLORS[1], 'remaining seats recoloured in join order');
+    assert(game.players[0].color === GameLogic.PLAYER_COLORS[1] && game.players[1].color === GameLogic.PLAYER_COLORS[2], 'remaining players keep their colours (U10)');
     assert(!GameLogic.removePlayer(game, 'nobody').success, 'unknown player rejected');
     GameLogic.removePlayer(game, 'C');
     const last = GameLogic.removePlayer(game, 'B');
@@ -181,7 +181,6 @@ function testPhaseGuards() {
       upgradeToCity: GameLogic.upgradeToCity(game, me.id, anchor),
       buyDevCard: GameLogic.buyDevCard(game, me.id),
       playDevCard: GameLogic.playDevCard(game, me.id, 'knight'),
-      yearOfPlentyPick: GameLogic.yearOfPlentyPick(game, me.id, 'ore'),
       bankTrade: GameLogic.bankTrade(game, me.id, 'brick', 4, 'ore'),
       proposeTrade: GameLogic.proposeTrade(game, me.id, { brick: 1 }, { ore: 1 }),
       respondToTrade: GameLogic.respondToTrade(game, other(game).id, true),
@@ -240,7 +239,7 @@ function testTurnOwnership() {
     game.edges[GameLogic.getVertexEdges(v)[0]] = { road: true, owner: iIdx };
     Object.assign(intruder.resources, { brick: 1, lumber: 1, wool: 1, grain: 1 });
     const r = GameLogic.placeSettlement(game, intruder.id, v);
-    assert(!r.success && r.error === 'Cannot build now', 'out-of-turn settlement rejected');
+    assert(!r.success && r.error === 'Not your turn', 'out-of-turn settlement rejected with "Not your turn" (F35)');
     assert(total(intruder) === 4, 'resources not deducted');
   }
 
@@ -253,7 +252,7 @@ function testTurnOwnership() {
     game.vertices[v] = { building: 'settlement', owner: iIdx };
     Object.assign(intruder.resources, { brick: 1, lumber: 1 });
     const r1 = GameLogic.placeRoad(game, intruder.id, GameLogic.getVertexEdges(v)[0]);
-    assert(!r1.success && r1.error === 'Cannot build now', 'out-of-turn road rejected');
+    assert(!r1.success && r1.error === 'Not your turn', 'out-of-turn road rejected with "Not your turn" (F35)');
 
     // Current player, but before rolling: also not allowed.
     const me = current(game);
@@ -431,15 +430,15 @@ function testPayloadValidation() {
     assert(r.voided === true && snapshot(game) === before, 'engine reports voided and leaves the game untouched (server clears it, F08)');
   }
 
-  log('\n--- Hole 7: Year of Plenty with a bogus resource ---', 'magenta');
+  log('\n--- Hole 7: Year of Plenty with a bogus resource keeps the card ---', 'magenta');
   {
     const { game, me } = playingGame();
-    game.yearOfPlentyPicks = 2;
-    const r = GameLogic.yearOfPlentyPick(game, me.id, 'gold');
-    assert(!r.success && r.error === 'Invalid resource: gold', 'bogus pick rejected');
+    me.developmentCards = ['yearOfPlenty'];
+    const r = GameLogic.playDevCard(game, me.id, 'yearOfPlenty', { resources: ['ore', 'gold'] });
+    assert(!r.success && r.error === 'Pick two resources', 'bogus pick rejected');
     assert(!('gold' in me.resources) && !Number.isNaN(total(me)), 'resource map not polluted');
-    assert(game.yearOfPlentyPicks === 2, 'pick not consumed');
-    assert(GameLogic.yearOfPlentyPick(game, me.id, 'ore').success && me.resources.ore === 1, 'valid pick works');
+    assert(me.developmentCards.includes('yearOfPlenty'), 'card not consumed');
+    assert(GameLogic.playDevCard(game, me.id, 'yearOfPlenty', { resources: ['ore', 'ore'] }).success && me.resources.ore === 2, 'valid picks work');
   }
 
   log('\n--- Hole 8: Monopoly with a bogus resource keeps the card ---', 'magenta');
@@ -565,6 +564,166 @@ function testLateArrivals() {
 }
 
 // ---------------------------------------------------------------------------
+// 7. Road connections
+// ---------------------------------------------------------------------------
+
+function testRoadConnections() {
+  logSection('7. ROAD CONNECTIONS — no road through an opponent building (F09)');
+
+  // Main phase, seat 0 to move with plenty of brick and lumber. Seat 0 has a
+  // settlement at (0,0) v0 and a road v0-v1; seat 1 has a settlement on v1.
+  function cornerGame() {
+    const game = lobbyGame();
+    GameLogic.startGame(game);
+    game.phase = 'playing';
+    game.turnPhase = 'main';
+    game.hasRolledThisTurn = true;
+    game.currentPlayerIndex = 0;
+    game.setupTurn = null;
+    game.players[0].resources = { brick: 5, lumber: 5, wool: 0, grain: 0, ore: 0 };
+    game.vertices['v_0_0_0'] = { building: 'settlement', owner: 0 };
+    game.edges['e_0_0_0'] = { road: true, owner: 0 };
+    game.vertices['v_0_0_1'] = { building: 'settlement', owner: 1 };
+    return game;
+  }
+
+  {
+    const game = cornerGame();
+    const me = game.players[0].id;
+    const before = JSON.stringify(game);
+    // e_0_0_1 runs v1-v2: its only link to seat 0's network is through v1.
+    const r = GameLogic.placeRoad(game, me, 'e_0_0_1');
+    assert(!r.success && r.error === 'Must connect to your building or road', `road through opponent settlement rejected (${r.error})`);
+    assert(JSON.stringify(game) === before, 'the rejected call changed nothing');
+    // Same corner under another key: (1,-1) v3 is (0,0) v1.
+    const r2 = GameLogic.placeRoad(game, me, 'e_1_-1_2');
+    assert(!r2.success, 'blocked through an equivalent corner key too');
+  }
+
+  {
+    const game = cornerGame();
+    game.vertices['v_0_0_1'] = { building: 'city', owner: 1 };
+    const r = GameLogic.placeRoad(game, game.players[0].id, 'e_0_0_1');
+    assert(!r.success, 'a city blocks the corner as well');
+  }
+
+  {
+    const game = cornerGame();
+    game.freeRoads = 2; // Road Building
+    const r = GameLogic.placeRoad(game, game.players[0].id, 'e_0_0_1');
+    assert(!r.success, 'free roads from Road Building follow the same rule');
+    assert(game.freeRoads === 2, 'no free road was used up');
+  }
+
+  {
+    const game = cornerGame();
+    delete game.vertices['v_0_0_1'];
+    const r = GameLogic.placeRoad(game, game.players[0].id, 'e_0_0_1');
+    assert(r.success, 'with the corner empty the same road is legal');
+  }
+
+  {
+    const game = cornerGame();
+    // The other way out of seat 0's settlement is unaffected.
+    const r = GameLogic.placeRoad(game, game.players[0].id, 'e_0_0_5');
+    assert(r.success, 'a road from your own settlement is still legal');
+  }
+
+  {
+    // Seat 1's own road may continue through its own settlement.
+    const game = cornerGame();
+    game.currentPlayerIndex = 1;
+    game.players[1].resources = { brick: 5, lumber: 5, wool: 0, grain: 0, ore: 0 };
+    const r = GameLogic.placeRoad(game, game.players[1].id, 'e_0_0_1');
+    assert(r.success, 'the settlement owner can build from it');
+  }
+}
+
+// ---------------------------------------------------------------------------
+// 8. Win timing
+// ---------------------------------------------------------------------------
+
+function testWinTiming() {
+  logSection('8. WIN TIMING — you can only win on your own turn (F07)');
+
+  function mainPhase(game, seat) {
+    game.phase = 'playing';
+    game.turnPhase = 'main';
+    game.hasRolledThisTurn = true;
+    game.currentPlayerIndex = seat;
+    game.setupTurn = null;
+  }
+
+  {
+    // Seat 2 holds Longest Road on a line of 5 around hex (0,0); seat 1 ties
+    // at 5 on hex (0,2) with 8 VP. On seat 0's turn, seat 0 settles on the
+    // middle of seat 2's road, which hands Longest Road (+2) to seat 1.
+    const game = lobbyGame();
+    GameLogic.startGame(game);
+    mainPhase(game, 0);
+    game.vertices['v_0_0_0'] = { building: 'settlement', owner: 2 };
+    for (let i = 0; i < 5; i++) game.edges[`e_0_0_${i}`] = { road: true, owner: 2 };
+    GameLogic.updateLongestRoad(game);
+    game.vertices['v_0_2_0'] = { building: 'settlement', owner: 1 };
+    for (let i = 0; i < 5; i++) game.edges[`e_0_2_${i}`] = { road: true, owner: 1 };
+    GameLogic.updateLongestRoad(game);
+    assert(game.longestRoadPlayer === 2, 'seat 2 holds Longest Road (tie, holder keeps it)');
+    game.players[1].victoryPoints = 8;
+    game.edges['e_0_1_4'] = { road: true, owner: 0 }; // reaches (0,0) v3
+    game.players[0].resources = { brick: 1, lumber: 1, wool: 1, grain: 1, ore: 0 };
+
+    const r = GameLogic.placeSettlement(game, game.players[0].id, 'v_0_0_3');
+    assert(r.success, `seat 0 cuts seat 2's road (${r.error ?? 'ok'})`);
+    assert(game.longestRoadPlayer === 1 && game.players[1].victoryPoints === 10, 'seat 1 takes Longest Road and reaches 10 VP');
+    assert(game.phase === 'playing' && !game.winner, "seat 1 does not win on seat 0's turn");
+
+    const e = GameLogic.endTurn(game, game.players[0].id);
+    assert(e.success && game.currentPlayerIndex === 1, "seat 0 ends the turn; it is seat 1's turn");
+    assert(game.phase === 'finished' && game.winner === game.players[1].id, 'seat 1 wins as their turn starts');
+  }
+
+  {
+    // Special Building: seat 2 buys a VP card in seat 0's turn and reaches 10.
+    const game = GameLogic.createGame('ROOM', { id: 'A', name: 'Alice' }, true, true);
+    for (const [id, name] of [['B', 'Bob'], ['C', 'Cara'], ['D', 'Dev'], ['E', 'Eve']]) GameLogic.addPlayer(game, { id, name });
+    GameLogic.startGame(game);
+    mainPhase(game, 0);
+    const end = GameLogic.endTurn(game, game.players[0].id);
+    assert(end.success && end.specialBuildingPhase, 'seat 0 ends the turn and Special Building starts');
+    game.specialBuildIndex = 2; // skip ahead to seat 2's slot
+    game.players[2].victoryPoints = 9;
+    game.players[2].resources = { brick: 0, lumber: 0, wool: 1, grain: 1, ore: 1 };
+    game.devCardDeck = ['victoryPoint'];
+    const buy = GameLogic.buyDevCard(game, game.players[2].id);
+    assert(buy.success && buy.card === 'victoryPoint', 'seat 2 buys a VP card in its Special Building slot');
+    assert(game.phase === 'playing' && !game.winner, "no win in someone else's turn");
+    // Seats 2..4 pass; the turn goes to seat 1.
+    for (const seat of [2, 3, 4]) GameLogic.endSpecialBuild(game, game.players[seat].id);
+    assert(game.currentPlayerIndex === 1 && game.phase === 'playing', "seat 1's turn: still no winner");
+    // Seat 1 plays and ends; everyone passes their slot; seat 2's turn starts.
+    game.turnPhase = 'main';
+    game.hasRolledThisTurn = true;
+    GameLogic.endTurn(game, game.players[1].id);
+    for (const seat of [2, 3, 4, 0]) GameLogic.endSpecialBuild(game, game.players[seat].id);
+    assert(game.currentPlayerIndex === 2, "it is seat 2's turn");
+    assert(game.phase === 'finished' && game.winner === game.players[2].id, 'seat 2 wins as its own turn starts');
+  }
+
+  {
+    // The current player still wins the moment they reach 10.
+    const game = lobbyGame();
+    GameLogic.startGame(game);
+    mainPhase(game, 0);
+    game.players[0].victoryPoints = 9;
+    game.players[0].resources = { brick: 0, lumber: 0, wool: 1, grain: 1, ore: 1 };
+    game.devCardDeck = ['victoryPoint'];
+    GameLogic.buyDevCard(game, game.players[0].id);
+    assert(game.phase === 'finished' && game.winner === game.players[0].id, 'reaching 10 on your own turn wins at once');
+    assert(game.players[0].victoryPoints === 10 && game.players[0].hiddenVictoryPoints === 0, 'hidden VP revealed in the final score');
+  }
+}
+
+// ---------------------------------------------------------------------------
 // Run
 // ---------------------------------------------------------------------------
 
@@ -575,6 +734,8 @@ try {
   testPayloadValidation();
   testRobber();
   testLateArrivals();
+  testRoadConnections();
+  testWinTiming();
 } catch (err) {
   log(`\nTest error: ${err.stack}`, 'red');
   failed++;

@@ -10,6 +10,11 @@ import {
   findWinner,
   shouldShowTradeDialog,
   rollSummary,
+  bankShortageMessage,
+  unofficialNote,
+  colorSeat,
+  turnOrderMessage,
+  devCardMessage,
 } from './src/lib/game-ui.js';
 import { describeEntryError, isRoomTaken, OFFLINE_HINT } from './src/lib/entry-errors.js';
 
@@ -86,6 +91,43 @@ assert(line({ ...rolled, players: [] }, 0) === 'Someone rolled 3 + 5 = 8', 'unkn
 assert(rollSummary(null, 0) === null, 'no game: nothing');
 assert(rollSummary(rolled, 0).total === 8, 'total is returned for bolding');
 assert(rollSummary({ ...base, currentPlayerIndex: 0, turnPhase: 'roll', diceRoll: null }, 0).total === null, 'the prompt has no total');
+
+console.log('\nbankShortageMessage (F12)');
+assert(bankShortageMessage({ shortages: [{ resource: 'ore', owed: 2, paid: 0 }] }) === 'Bank ran short: not enough Ore for everyone, so nobody got any.', 'nobody paid');
+assert(bankShortageMessage({ shortages: [{ resource: 'grain', owed: 2, paid: 1 }] }) === "Bank ran short: only 1 Hay left, so that's all that was paid.", 'single player partly paid');
+assert(/Ore.*; .*Wood/.test(bankShortageMessage({ shortages: [{ resource: 'ore', owed: 3, paid: 0 }, { resource: 'lumber', owed: 2, paid: 0 }] })), 'two resources in one line');
+assert(bankShortageMessage({ shortages: [] }) === null && bankShortageMessage(null) === null, 'nothing to say: null');
+
+console.log('\nunofficialNote (F17)');
+assert(unofficialNote({ isExtended: false, playerCount: 3 }) === null, '3 players, base board: official');
+assert(unofficialNote({ isExtended: false, playerCount: 4 }) === null, '4 players, base board: official');
+assert(unofficialNote({ isExtended: true, playerCount: 5 }) === null && unofficialNote({ isExtended: true, playerCount: 6 }) === null, '5-6 players on the big board: official');
+assert(/^Unofficial: Catan is made for 3/.test(unofficialNote({ isExtended: false, playerCount: 2 })), '2 players: unofficial');
+assert(/^Unofficial: Catan is made for 3/.test(unofficialNote({ isExtended: true, playerCount: 2 })), '2 players on the big board: the 2-player note');
+assert(/5-6 player board with 4 players/.test(unofficialNote({ isExtended: true, playerCount: 4 })), 'big board with 4: unofficial, names the count');
+assert(unofficialNote() === null, 'no input: nothing');
+
+console.log('\ncolorSeat / turnOrderMessage (U10)');
+assert(colorSeat({ colorIndex: 3 }, 0) === 3, 'uses the fixed colour');
+assert(colorSeat({}, 2) === 2 && colorSeat(null, 1) === 1, 'falls back to the seat for older games');
+assert(colorSeat({ colorIndex: 0 }, 4) === 0, 'colour 0 is a real colour, not a fallback');
+const order = [{ id: 'c', name: 'Cora', turnOrder: 2 }, { id: 'me', name: 'Tess', turnOrder: 3 }, { id: 'd', name: 'Dax', turnOrder: 1 }];
+assert(turnOrderMessage(order, 'me') === 'Turn order: Dax \u2192 Cora \u2192 You', 'sorted by turn order, you named as You');
+assert(turnOrderMessage(order, null) === 'Turn order: Dax \u2192 Cora \u2192 Tess', 'spectators see every name');
+assert(turnOrderMessage([], 'me') === null && turnOrderMessage(undefined) === null, 'nothing to say: null');
+
+console.log('\ndevCardMessage (U34)');
+const dg = { players: [{ id: 'dax', name: 'Dax' }, { id: 'me', name: 'Tess' }, { id: 'cora', name: 'Cora' }] };
+const mono = { cardType: 'monopoly', playerId: 'dax', monopoly: { resource: 'ore', total: 5, takenFrom: [{ playerId: 'me', amount: 3 }, { playerId: 'cora', amount: 2 }] } };
+assert(devCardMessage(dg, mono, 'me') === 'Dax played Monopoly: took your 3 Ore', 'a victim hears what they lost');
+assert(devCardMessage(dg, { ...mono, monopoly: { ...mono.monopoly, takenFrom: [{ playerId: 'cora', amount: 5 }] } }, 'me') === 'Dax played Monopoly: took 5 Ore', 'a non-victim hears the total');
+assert(devCardMessage(dg, mono, 'dax') === 'You played Monopoly: took 5 Ore', 'the player who played it');
+assert(devCardMessage(dg, { cardType: 'knight', playerId: 'cora' }, 'me') === 'Cora played a Knight', 'Knight');
+assert(devCardMessage(dg, { cardType: 'yearOfPlenty', playerId: 'cora', resources: ['ore', 'grain'] }, 'me') === 'Cora played Year of Plenty: took Ore and Hay', 'Year of Plenty, two resources');
+assert(devCardMessage(dg, { cardType: 'yearOfPlenty', playerId: 'cora', resources: ['wool', 'wool'] }, 'me') === 'Cora played Year of Plenty: took 2 Sheep', 'Year of Plenty, the same twice');
+assert(devCardMessage(dg, { cardType: 'roadBuilding', playerId: 'dax', freeRoads: 2 }, 'me') === 'Dax played Road Building: 2 free roads', 'Road Building');
+assert(devCardMessage(dg, { cardType: 'victoryPoint', playerId: 'dax' }, 'me') === null, 'VP cards are never announced');
+assert(devCardMessage(null, { cardType: 'knight', playerId: 'x' }, 'me') === 'Someone played a Knight', 'unknown player tolerated');
 
 console.log(`\n${passed} passed, ${failed} failed\n`);
 process.exit(failed ? 1 : 0);

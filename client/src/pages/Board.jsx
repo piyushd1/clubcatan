@@ -7,7 +7,7 @@ import { Icons, ResourceIcons } from '../components/ui/icons';
 import { HexBoard } from '../components/board/HexBoard';
 import { TerrainHexBadge } from '../components/board/TerrainSymbol';
 import { isVertexOnEdge } from '../lib/hex-math';
-import { factionBgForSeat, factionForSeat, findWinner, rollSummary, shouldShowTradeDialog } from '../lib/game-ui';
+import { RESOURCE_LABELS, colorSeat, factionBgForSeat, factionForSeat, findWinner, rollSummary, shouldShowTradeDialog } from '../lib/game-ui';
 
 const RESOURCE_ORDER = ['brick', 'lumber', 'wool', 'grain', 'ore'];
 const RESOURCE_TINTS = {
@@ -16,13 +16,6 @@ const RESOURCE_TINTS = {
   wool: 'primary',
   grain: 'tertiary',
   ore: 'neutral',
-};
-const RESOURCE_LABELS = {
-  brick: 'Brick',
-  lumber: 'Wood',
-  wool: 'Sheep',
-  grain: 'Hay',
-  ore: 'Ore',
 };
 
 // Compact 3-letter labels for the always-visible HUD — keeps all five resource
@@ -342,11 +335,11 @@ export function Board({ roomCode, playerId, client, onLeave, spectator = false, 
     ? !!(pendingSetup.vertex || pendingSetup.edge || (isMyTurn && committedSettlement))
     : !!pendingBuild;
 
-  const onStealPicked = async (playerIdOrNull) => {
-    if (!stealChooser) return;
+  const onStealPicked = async (playerId) => {
+    if (!stealChooser || !playerId) return;
     const hexKey = stealChooser.hexKey;
     setStealChooser(null);
-    await doMoveRobber(hexKey, playerIdOrNull);
+    await doMoveRobber(hexKey, playerId);
   };
 
   const winner = phase === 'finished' ? findWinner(players, game?.winner) : null;
@@ -368,7 +361,7 @@ export function Board({ roomCode, playerId, client, onLeave, spectator = false, 
 
         <div className="mt-3 flex gap-2 overflow-x-auto no-scrollbar">
           {players.map((p, i) => (
-            <PlayerPip key={p.id} player={p} seat={i} isTurn={i === currentIndex} isYou={p.id === playerId} />
+            <PlayerPip key={p.id} player={p} seat={colorSeat(p, i)} isTurn={i === currentIndex} isYou={p.id === playerId} />
           ))}
         </div>
 
@@ -484,15 +477,6 @@ export function Board({ roomCode, playerId, client, onLeave, spectator = false, 
         />
       ) : null}
 
-      {isMyTurn && (game?.yearOfPlentyPicks ?? 0) > 0 ? (
-        <YearOfPlentyPicker
-          locked={!online}
-          remaining={game.yearOfPlentyPicks}
-          client={client}
-          pushNotification={pushNotification}
-        />
-      ) : null}
-
       <BottomNav
         active={activeTab}
         onSelect={setActiveTab}
@@ -508,12 +492,15 @@ export function Board({ roomCode, playerId, client, onLeave, spectator = false, 
         <ModalOverlay onClose={() => setStealChooser(null)}>
           <Card tone="surface" className="w-full max-w-sm flex flex-col gap-4">
             <h2 className="text-lg font-bold text-on-surface">Steal from whom?</h2>
-            <p className="text-sm text-on-surface-variant">Pick a player on that hex.</p>
+            <p className="text-sm text-on-surface-variant">
+              The rules say you take one card from a player on that hex.
+            </p>
             <div className="flex flex-col gap-2">
               {stealChooser.players.map((p) => (
                 <Button key={p.id} variant="secondary" onClick={() => onStealPicked(p.id)}>{p.name}</Button>
               ))}
-              <Button variant="tertiary" onClick={() => onStealPicked(null)}>Steal nothing</Button>
+              {/* No "steal nothing" (F15): you can only pick another hex. */}
+              <Button variant="tertiary" onClick={() => setStealChooser(null)}>Pick another hex</Button>
             </div>
           </Card>
         </ModalOverlay>
@@ -793,6 +780,8 @@ function PlayerPip({ player, seat, isTurn, isYou }) {
 
   return (
     <div
+      data-player={player.name}
+      data-faction={factionForSeat(seat)}
       className={[
         'relative flex shrink-0 items-center gap-2.5 rounded-xl pl-1.5 pr-3 py-1.5 transition-all',
         isTurn
@@ -907,6 +896,7 @@ function TradePanel({ me, game, client, isMyTurn, turnPhase, phase, myIndex, onC
     giveResource &&
     getResource &&
     giveResource !== getResource &&
+    (game?.bank?.[getResource] ?? 1) > 0 &&
     (resources[giveResource] ?? 0) >= (giveRatio ?? 4);
 
   const submit = async () => {
@@ -1007,6 +997,7 @@ function TradePanel({ me, game, client, isMyTurn, turnPhase, phase, myIndex, onC
                   label="I want"
                   selected={getResource}
                   onSelect={setGetResource}
+                  bank={game?.bank}
                   disabled={!tradable}
                 />
                 {giveResource && getResource && giveResource !== getResource ? (
@@ -1028,7 +1019,7 @@ function TradePanel({ me, game, client, isMyTurn, turnPhase, phase, myIndex, onC
             ) : (
               <>
                 <p className="text-xs text-on-surface-variant">
-                  Offer a bundle to the expedition. Any player can accept or decline.
+                  Offer cards to the other players. Anyone can accept or decline.
                 </p>
                 <PlayerTradeSection
                   me={me}
@@ -1089,11 +1080,15 @@ function PlayerTradeSection({ me, game, client, myIndex, tradable, onClose, push
 
   const totalOffer = RESOURCE_ORDER.reduce((s, r) => s + (offer[r] ?? 0), 0);
   const totalRequest = RESOURCE_ORDER.reduce((s, r) => s + (request[r] ?? 0), 0);
+  // Official rules (F14): give at least one card, ask for at least one, and
+  // never the same resource on both sides.
+  const sameOnBothSides = RESOURCE_ORDER.some((r) => (offer[r] ?? 0) > 0 && (request[r] ?? 0) > 0);
   const canPropose =
     tradable &&
     !myOffer &&
     totalOffer > 0 &&
     totalRequest > 0 &&
+    !sameOnBothSides &&
     RESOURCE_ORDER.every((r) => (resources[r] ?? 0) >= (offer[r] ?? 0));
 
   const propose = async () => {
@@ -1150,8 +1145,11 @@ function PlayerTradeSection({ me, game, client, myIndex, tradable, onClose, push
         setBundle={setRequest}
         disabled={!tradable || busy}
       />
+      {sameOnBothSides ? (
+        <p className="text-xs font-semibold text-secondary">You can&rsquo;t give and ask for the same resource.</p>
+      ) : null}
       <Button onClick={propose} disabled={!canPropose || busy}>
-        {busy ? 'Proposing…' : 'Propose to Expedition'}
+        {busy ? 'Offering…' : 'Offer to everyone'}
       </Button>
     </div>
   );
@@ -1251,7 +1249,7 @@ function IncomingTradeModal({ offer, from, me, client, pushNotification, locked 
   );
 }
 
-function TradeRow({ label, selected, onSelect, resources, ratios, disabled }) {
+function TradeRow({ label, selected, onSelect, resources, ratios, bank, disabled }) {
   return (
     <div>
       <p className="text-xs font-bold uppercase tracking-wider text-on-surface/60 mb-2">{label}</p>
@@ -1261,16 +1259,18 @@ function TradeRow({ label, selected, onSelect, resources, ratios, disabled }) {
           const active = selected === r;
           const count = resources?.[r];
           const ratio = ratios?.[r];
+          const left = bank?.[r];
+          const empty = left === 0; // the bank has none to give (F12)
           return (
             <button
               key={r}
               type="button"
-              disabled={disabled}
+              disabled={disabled || empty}
               onClick={() => onSelect(active ? null : r)}
               className={[
                 'flex flex-col items-center gap-0.5 rounded-md px-2 py-2 text-xs font-bold transition-all',
                 active ? 'bg-primary text-on-primary shadow-ambient -translate-y-0.5' : 'bg-surface-high text-on-surface',
-                disabled ? 'opacity-40 cursor-not-allowed' : 'cursor-pointer hover:bg-surface-highest',
+                disabled || empty ? 'opacity-40 cursor-not-allowed' : 'cursor-pointer hover:bg-surface-highest',
               ].join(' ')}
             >
               <span aria-hidden="true" className={active ? 'text-on-primary' : HUD_TINTS[r] ?? ''}>
@@ -1279,6 +1279,7 @@ function TradeRow({ label, selected, onSelect, resources, ratios, disabled }) {
               <span className="uppercase tracking-wider">{RESOURCE_LABELS[r]}</span>
               {count !== undefined ? <span className="text-[10px] opacity-80">have {count}</span> : null}
               {ratio !== undefined ? <span className="text-[10px] opacity-80">{ratio}:1</span> : null}
+              {left !== undefined ? <span className="text-[10px] opacity-80">{empty ? 'bank empty' : `bank ${left}`}</span> : null}
             </button>
           );
         })}
@@ -1363,6 +1364,7 @@ function DevCardBadge({ meta, size = 56 }) {
 function DevCardPanel({ me, game, client, isMyTurn, turnPhase, phase, onClose, pushNotification }) {
   const [busy, setBusy] = useState(false);
   const [monopolyPick, setMonopolyPick] = useState(null); // resource id mid-play
+  const [plentyOpen, setPlentyOpen] = useState(false);
   const tradable = phase === 'playing' && isMyTurn && turnPhase === 'main';
 
   // me.developmentCards may be an array (mine) or a number (opponent view — n/a here).
@@ -1463,6 +1465,7 @@ function DevCardPanel({ me, game, client, isMyTurn, turnPhase, phase, onClose, p
                         <Button size="sm" disabled={!isPlayable || busy}
                           onClick={() => {
                             if (cardType === 'monopoly') setMonopolyPick('__open__');
+                            else if (cardType === 'yearOfPlenty') setPlentyOpen(true);
                             else play(cardType);
                           }}
                         >Play</Button>
@@ -1514,27 +1517,43 @@ function DevCardPanel({ me, game, client, isMyTurn, turnPhase, phase, onClose, p
           onCancel={() => setMonopolyPick(null)}
         />
       ) : null}
+
+      {plentyOpen ? (
+        <YearOfPlentyModal
+          bank={game?.bank}
+          busy={busy}
+          onTake={async (resources) => {
+            await play('yearOfPlenty', { resources });
+            setPlentyOpen(false);
+            onClose();
+          }}
+          onCancel={() => setPlentyOpen(false)}
+        />
+      ) : null}
     </div>,
     document.body
   );
 }
 
-// ---------- Year of Plenty picker (auto-opens) --------------------------
+// ---------- Year of Plenty: choose both cards, then play ---------------
+//
+// One action (F20): the two picks go with the play, so nothing is left
+// pending across the roll or a robber move. A resource the bank can't
+// cover is greyed out.
 
-function YearOfPlentyPicker({ remaining, client, pushNotification, locked = false }) {
-  const [busy, setBusy] = useState(false);
-  const pick = async (resource) => {
-    setBusy(true);
-    try { await client.call('yearOfPlentyPick', { resource }); }
-    catch (err) { pushNotification(friendlyError(err, 'Pick failed')); }
-    finally { setBusy(false); }
-  };
+function YearOfPlentyModal({ bank, busy, onTake, onCancel }) {
+  const [picks, setPicks] = useState([]);
+  const left = (r) => (bank?.[r] ?? 2) - picks.filter((x) => x === r).length;
   return createPortal(
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-on-surface/50 backdrop-blur-sm px-4">
-      <Card tone="surface" className="w-full max-w-sm flex flex-col gap-4">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-on-surface/50 backdrop-blur-sm px-4" onClick={onCancel}>
+      <Card tone="surface" className="w-full max-w-sm flex flex-col gap-4" onClick={(e) => e.stopPropagation()}>
         <div>
           <p className="text-xs font-bold uppercase tracking-[0.2em] text-on-surface/50">Year of Plenty</p>
-          <h2 className="text-lg font-bold text-on-surface mt-1">Take {remaining} more from the bank</h2>
+          <h2 className="text-lg font-bold text-on-surface mt-1">Take any 2 cards from the bank</h2>
+          <p className="text-sm text-on-surface-variant mt-1" aria-live="polite">
+            {picks.length === 0 ? 'Tap a resource. The same one twice is fine.' :
+             `Chosen: ${picks.map((r) => RESOURCE_LABELS[r]).join(' + ')}`}
+          </p>
         </div>
         <div className="grid grid-cols-5 gap-2">
           {RESOURCE_ORDER.map((r) => {
@@ -1543,8 +1562,8 @@ function YearOfPlentyPicker({ remaining, client, pushNotification, locked = fals
               <button
                 key={r}
                 type="button"
-                disabled={busy || locked}
-                onClick={() => pick(r)}
+                disabled={busy || picks.length >= 2 || left(r) <= 0}
+                onClick={() => setPicks((p) => (p.length < 2 ? [...p, r] : p))}
                 className="flex flex-col items-center gap-1 rounded-md bg-surface-high px-2 py-3 text-xs font-bold text-on-surface hover:bg-surface-highest disabled:opacity-40"
               >
                 <span aria-hidden="true" className={HUD_TINTS[r] ?? ''}>{Icon ? <Icon size={18} /> : null}</span>
@@ -1552,6 +1571,14 @@ function YearOfPlentyPicker({ remaining, client, pushNotification, locked = fals
               </button>
             );
           })}
+        </div>
+        <div className="flex justify-end gap-2">
+          <Button variant="tertiary" onClick={picks.length ? () => setPicks([]) : onCancel}>
+            {picks.length ? 'Clear' : 'Cancel'}
+          </Button>
+          <Button disabled={busy || picks.length !== 2} onClick={() => onTake(picks)}>
+            {busy ? 'Taking…' : 'Take them'}
+          </Button>
         </div>
       </Card>
     </div>,
@@ -1608,7 +1635,7 @@ function StatusPanel({ game, me, playerId, currentIndex, onClose }) {
   // flip public once the game ends — getPlayerView masks them for others.
   const ranked = useMemo(
     () => players
-      .map((p, seat) => ({ ...p, seat }))
+      .map((p, seat) => ({ ...p, seat, colorSlot: colorSeat(p, seat) }))
       .sort((a, b) => (b.victoryPoints ?? 0) - (a.victoryPoints ?? 0)),
     [players]
   );
@@ -1666,7 +1693,7 @@ function StatusPanel({ game, me, playerId, currentIndex, onClose }) {
 
 function PlayerScoreRow({ player, rank, isMe, isCurrent, victoryTarget }) {
   const vp = player.victoryPoints ?? 0;
-  const factionClass = factionBgForSeat(player.seat);
+  const factionClass = factionBgForSeat(player.colorSlot ?? player.seat);
 
   // Resource / dev-card counts differ in shape between self (object/array)
   // and opponents (number). Normalize to a number for display.
@@ -1694,7 +1721,7 @@ function PlayerScoreRow({ player, rank, isMe, isCurrent, victoryTarget }) {
         isCurrent ? 'bg-surface-highest shadow-ambient' : 'bg-surface-low',
       ].join(' ')}
     >
-      <FactionStripe faction={factionForSeat(player.seat)} />
+      <FactionStripe faction={factionForSeat(player.colorSlot ?? player.seat)} />
       <div className="flex items-start gap-3">
         <div className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-sm font-extrabold text-on-primary ${factionClass}`}>
           {rank + 1}
@@ -1840,7 +1867,7 @@ function GameOverOverlay({ winner, players, myPlayerId, onLeave }) {
             <div key={p.id} className="flex items-center justify-between rounded-md bg-surface-low px-3 py-2">
               <span className="flex items-center gap-3">
                 <span className={`inline-flex h-7 w-7 items-center justify-center rounded-full text-[11px] font-bold text-on-primary ${
-                  factionBgForSeat(i)
+                  factionBgForSeat(colorSeat(p, players.findIndex((x) => x.id === p.id)))
                 }`}>
                   {i + 1}
                 </span>

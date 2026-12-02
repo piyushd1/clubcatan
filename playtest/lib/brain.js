@@ -214,8 +214,20 @@ export class Brain {
     return keys.length ? this.pick(keys) : this.pick(RES);
   }
 
-  yearOfPlentyResource(view) {
-    return this.monopolyResource(view);
+  /** Two picks the bank can cover (Year of Plenty is one action, F20). */
+  yearOfPlentyResources(view) {
+    const bank = { ...(view.bank ?? {}) };
+    const out = [];
+    for (let i = 0; i < 2; i++) {
+      const goalCost = COSTS[nextGoal(view)] || COSTS.settlement;
+      const need = Object.keys(missing(me(view).resources, goalCost)).filter((r) => (bank[r] ?? 1) > 0);
+      const any = RES.filter((r) => (bank[r] ?? 1) > 0);
+      const r = need.length ? this.pick(need) : this.pick(any);
+      if (!r) return null;
+      out.push(r);
+      if (bank[r] !== undefined) bank[r]--;
+    }
+    return out;
   }
 
   // ---------- main phase ----------
@@ -234,9 +246,6 @@ export class Brain {
       if (spot) return { type: 'placeRoad', payload: { edgeKey: spot } };
       // No legal spot for a free road: fall through (engine keeps freeRoads;
       // the runner will flag it if this ever blocks ending the turn).
-    }
-    if (view.yearOfPlentyPicks > 0) {
-      return { type: 'yearOfPlentyPick', payload: { resource: this.yearOfPlentyResource(view) } };
     }
 
     if (this.strategy === 'random') return this.randomMainAction(view, playerId);
@@ -263,7 +272,8 @@ export class Brain {
         return { type: 'playDevCard', payload: { cardType: 'roadBuilding', params: {} } };
       }
       if (card === 'yearOfPlenty') {
-        return { type: 'playDevCard', payload: { cardType: 'yearOfPlenty', params: {} } };
+        const resources = this.yearOfPlentyResources(view);
+        if (resources) return { type: 'playDevCard', payload: { cardType: 'yearOfPlenty', params: { resources } } };
       }
       if (card === 'monopoly') {
         return {
@@ -294,7 +304,9 @@ export class Brain {
     const goalCost = COSTS[goal];
     const need = missing(resources, goalCost);
     const needKeys = Object.keys(need);
-    if (needKeys.length > 0) {
+    // Only ask the bank for what it still holds (finite bank, F12).
+    const want = needKeys.find((r) => (view.bank?.[r] ?? 1) > 0);
+    if (want) {
       for (const give of RES) {
         if (needKeys.includes(give)) continue;
         const ratio = view.tradeRatios?.[give] ?? 4;
@@ -302,7 +314,7 @@ export class Brain {
         if ((resources[give] || 0) - reserve >= ratio) {
           return {
             type: 'bankTrade',
-            payload: { giveResource: give, giveAmount: ratio, getResource: needKeys[0] },
+            payload: { giveResource: give, giveAmount: ratio, getResource: want },
           };
         }
       }
@@ -351,6 +363,9 @@ export class Brain {
         });
       } else if (card === 'roadBuilding') {
         if (p.roads >= 2) actions.push({ type: 'playDevCard', payload: { cardType: card, params: {} } });
+      } else if (card === 'yearOfPlenty') {
+        const resources = this.yearOfPlentyResources(view);
+        if (resources) actions.push({ type: 'playDevCard', payload: { cardType: card, params: { resources } } });
       } else {
         actions.push({ type: 'playDevCard', payload: { cardType: card, params: {} } });
       }
@@ -358,7 +373,8 @@ export class Brain {
     for (const give of RES) {
       const ratio = view.tradeRatios?.[give] ?? 4;
       if ((resources[give] || 0) >= ratio) {
-        const gets = RES.filter((r) => r !== give);
+        const gets = RES.filter((r) => r !== give && (view.bank?.[r] ?? 1) > 0);
+        if (!gets.length) continue;
         actions.push({
           type: 'bankTrade',
           payload: { giveResource: give, giveAmount: ratio, getResource: this.pick(gets) },

@@ -84,6 +84,18 @@ const DEV_CARD_DISTRIBUTION = [
   ...Array(2).fill(DEV_CARDS.MONOPOLY)
 ];
 
+/**
+ * 5-6 player extension deck (34 cards, F18): 20 Knights, 5 Victory Points,
+ * 3 each of Road Building, Year of Plenty and Monopoly.
+ */
+const DEV_CARD_DISTRIBUTION_EXTENDED = [
+  ...Array(20).fill(DEV_CARDS.KNIGHT),
+  ...Array(5).fill(DEV_CARDS.VICTORY_POINT),
+  ...Array(3).fill(DEV_CARDS.ROAD_BUILDING),
+  ...Array(3).fill(DEV_CARDS.YEAR_OF_PLENTY),
+  ...Array(3).fill(DEV_CARDS.MONOPOLY)
+];
+
 /** Player colors: Red, Blue, Orange, Teal, Green, Purple (supports up to 6 players) */
 export const PLAYER_COLORS = ['#e63946', '#457b9d', '#f4a261', '#2a9d8f', '#6a994e', '#9d4edd'];
 
@@ -124,6 +136,27 @@ function validateResourceMap(map, label = 'resources') {
 /** Sum of a validated resource map. */
 function sumResources(map) {
   return Object.values(map).reduce((a, b) => a + b, 0);
+}
+
+/**
+ * The bank (F12). Official supply: 19 cards of each resource, 24 with the
+ * 5-6 player extension. Every card is either in the bank or in a hand, so
+ * the bank is derived from the hands instead of being stored: discards,
+ * builds and bank trades put cards back automatically.
+ */
+export function bankSupply(game) {
+  return game.isExtended ? 24 : 19;
+}
+
+/** Cards of each resource left in the bank. */
+export function bankCounts(game) {
+  const supply = bankSupply(game);
+  const out = {};
+  for (const r of RESOURCE_KEYS) {
+    const held = game.players.reduce((n, p) => n + (p.resources?.[r] ?? 0), 0);
+    out[r] = Math.max(0, supply - held);
+  }
+  return out;
 }
 
 /**
@@ -248,7 +281,8 @@ const PORT_POSITIONS_STANDARD = [
   { vertices: ['v_-2_0_4', 'v_-2_0_5'], type: 'LUMBER' }
 ];
 
-// Extended port positions for 5-6 players (11 ports)
+// Extended port positions for 5-6 players (11 ports, F30): 5 generic 3:1,
+// 2 sheep 2:1, and one 2:1 each for brick, wood, hay and ore.
 const PORT_POSITIONS_EXTENDED = [
   // Top edge ports
   { vertices: ['v_0_-3_0', 'v_0_-3_5'], type: 'GENERIC' },
@@ -264,7 +298,7 @@ const PORT_POSITIONS_EXTENDED = [
   { vertices: ['v_-3_3_3', 'v_-3_3_4'], type: 'LUMBER' },
   // Left edge ports
   { vertices: ['v_-3_2_4', 'v_-3_1_3'], type: 'GENERIC' },
-  { vertices: ['v_-3_0_4', 'v_-3_0_5'], type: 'GENERIC' }
+  { vertices: ['v_-3_0_4', 'v_-3_0_5'], type: 'WOOL' }
 ];
 
 // ============================================================================
@@ -771,6 +805,73 @@ export function getAdjacentVertices(vKey, hexes) {
 // GAME STATE MANAGEMENT
 // ============================================================================
 
+// ============================================================================
+// BOARD GENERATION
+// ============================================================================
+
+const HEX_NEIGHBOR_STEPS = [[1, 0], [-1, 0], [0, 1], [0, -1], [1, -1], [-1, 1]];
+const isRed = (n) => n === 6 || n === 8;
+
+/** True when no two red numbers (6 or 8) sit on neighbouring hexes. */
+export function redNumbersApart(hexes) {
+  for (const h of Object.values(hexes)) {
+    if (!isRed(h.number)) continue;
+    for (const [dq, dr] of HEX_NEIGHBOR_STEPS) {
+      if (isRed(hexes[hexKey(h.q + dq, h.r + dr)]?.number)) return false;
+    }
+  }
+  return true;
+}
+
+/**
+ * Lay out terrain and number tokens. Official rule (F13): the red numbers,
+ * 6 and 8, never touch each other. Numbers are reshuffled until that holds
+ * (about 1 try in 7 succeeds on the base board, 1 in 30 on the 5-6 board);
+ * a swap pass covers the vanishingly rare case where that runs long.
+ */
+function layOutBoard(positions, terrainDist, tokens) {
+  const terrain = shuffle(terrainDist);
+  const build = (numbers) => {
+    const hexes = {};
+    let next = 0;
+    let desertHex = null;
+    positions.forEach((pos, i) => {
+      const t = terrain[i];
+      const key = hexKey(pos.q, pos.r);
+      hexes[key] = {
+        q: pos.q,
+        r: pos.r,
+        terrain: t.name,
+        resource: t.resource,
+        color: t.color,
+        number: t.name === 'desert' ? null : numbers[next++],
+      };
+      if (t.name === 'desert') desertHex = key;
+    });
+    return { hexes, desertHex };
+  };
+
+  let layout = build(shuffle(tokens));
+  for (let tries = 0; tries < 2000 && !redNumbersApart(layout.hexes); tries++) {
+    layout = build(shuffle(tokens));
+  }
+  // Swap pass: move a red number that touches another red to a hex whose
+  // neighbours have no red number.
+  for (let guard = 0; guard < 500 && !redNumbersApart(layout.hexes); guard++) {
+    const all = Object.values(layout.hexes);
+    const touchesRed = (h, except) => HEX_NEIGHBOR_STEPS.some(([dq, dr]) => {
+      const n = layout.hexes[hexKey(h.q + dq, h.r + dr)];
+      return n && n !== except && isRed(n.number);
+    });
+    const bad = all.find((h) => isRed(h.number) && touchesRed(h));
+    const spots = all.filter((h) => h.number && !isRed(h.number) && !touchesRed(h, bad));
+    const spot = spots[Math.floor(secureRandom() * spots.length)];
+    if (!bad || !spot) break;
+    [bad.number, spot.number] = [spot.number, bad.number];
+  }
+  return layout;
+}
+
 /** 
  * Create a new game with initial state
  * 
@@ -788,36 +889,9 @@ export function createGame(gameId, hostPlayer, isExtended = false, enableSpecial
   const PORT_POSITIONS = isExtended ? PORT_POSITIONS_EXTENDED : PORT_POSITIONS_STANDARD;
   const MAX_PLAYERS = isExtended ? 6 : 4;
   
-  // Extended game has more development cards
-  const devCards = isExtended 
-    ? [...DEV_CARD_DISTRIBUTION, ...DEV_CARD_DISTRIBUTION.slice(0, 9)] // Add 9 more cards (34 total)
-    : [...DEV_CARD_DISTRIBUTION];
+  const devCards = isExtended ? [...DEV_CARD_DISTRIBUTION_EXTENDED] : [...DEV_CARD_DISTRIBUTION];
   
-  // Shuffle terrain and numbers
-  const shuffledTerrain = shuffle(TERRAIN_DISTRIBUTION);
-  const shuffledNumbers = shuffle(NUMBER_TOKENS);
-  
-  const hexes = {};
-  let numberIndex = 0;
-  let desertHex = null;
-  
-  HEX_POSITIONS.forEach((pos, i) => {
-    const terrain = shuffledTerrain[i];
-    const key = hexKey(pos.q, pos.r);
-    
-    hexes[key] = {
-      q: pos.q,
-      r: pos.r,
-      terrain: terrain.name,
-      resource: terrain.resource,
-      color: terrain.color,
-      number: terrain.name === 'desert' ? null : shuffledNumbers[numberIndex++]
-    };
-    
-    if (terrain.name === 'desert') {
-      desertHex = key;
-    }
-  });
+  const { hexes, desertHex } = layOutBoard(HEX_POSITIONS, TERRAIN_DISTRIBUTION, NUMBER_TOKENS);
   
   // Create vertex and edge maps
   const vertices = {};
@@ -867,6 +941,7 @@ export function createGame(gameId, hostPlayer, isExtended = false, enableSpecial
       secret: hostPlayer.secret ?? null,
       name: hostPlayer.name,
       color: PLAYER_COLORS[0],
+      colorIndex: 0, // seat colour, fixed from joining the lobby to game end (U10)
       turnOrder: null, // Will be set when game starts
       resources: { brick: 0, lumber: 0, wool: 0, grain: 0, ore: 0 },
       developmentCards: [],
@@ -895,7 +970,6 @@ export function createGame(gameId, hostPlayer, isExtended = false, enableSpecial
     tradeOffer: null,
     discardingPlayers: [],
     freeRoads: 0, // For road building card
-    yearOfPlentyPicks: 0, // For year of plenty card
     devCardPlayedThisTurn: false, // Can only play one dev card per turn
     hasRolledThisTurn: false // Track if dice have been rolled (for dev card + robber flow)
   };
@@ -914,12 +988,19 @@ export function addPlayer(game, player) {
     return { success: false, error: 'Game is full' };
   }
   
+  // The first colour nobody holds. Colours stay with players when someone
+  // leaves the lobby and when start shuffles the seats (U10).
+  const taken = new Set(game.players.map((p, i) => (Number.isInteger(p.colorIndex) ? p.colorIndex : i)));
+  let colorIndex = 0;
+  while (taken.has(colorIndex)) colorIndex++;
+  
   game.players.push({
     id: player.id,
     secret: player.secret ?? null, // server-only, see publicPlayer()
     joinToken: player.joinToken ?? null, // server-only: makes a repeated join idempotent
     name: player.name,
-    color: PLAYER_COLORS[game.players.length],
+    color: PLAYER_COLORS[colorIndex],
+    colorIndex,
     turnOrder: null, // Will be set when game starts
     resources: { brick: 0, lumber: 0, wool: 0, grain: 0, ore: 0 },
     developmentCards: [],
@@ -941,7 +1022,8 @@ export function addPlayer(game, player) {
 /**
  * Remove a player from the lobby (F04). Only allowed before the game starts:
  * once seats are dealt, leaving keeps the seat so the player can rejoin.
- * Remaining seats are recoloured in join order, and if the host left, host
+ * Everyone else keeps their colour (the freed colour goes to the next player
+ * to join), and if the host left, host
  * passes to the next seat. Returns { success, empty } — `empty` means the
  * lobby has nobody left and the room can be forgotten.
  */
@@ -953,7 +1035,6 @@ export function removePlayer(game, playerId) {
   if (idx === -1) return { success: false, error: 'Player not found' };
 
   game.players.splice(idx, 1);
-  game.players.forEach((p, i) => { p.color = PLAYER_COLORS[i]; });
   if (game.hostId === playerId) game.hostId = game.players[0]?.id ?? null;
 
   return { success: true, empty: game.players.length === 0 };
@@ -983,7 +1064,8 @@ export function startGame(game) {
   const reorderedPlayers = playerOrder.map((oldIdx, newIdx) => {
     const player = game.players[oldIdx];
     player.turnOrder = newIdx + 1;
-    player.color = PLAYER_COLORS[newIdx]; // Reassign colors based on new order
+    // Colours stay as picked in the lobby (U10); only the turn order changes.
+    if (!Number.isInteger(player.colorIndex)) player.colorIndex = oldIdx;
     return player;
   });
   game.players = reorderedPlayers;
@@ -1010,31 +1092,8 @@ export function shuffleBoard(game) {
   const NUMBER_TOKENS = game.isExtended ? NUMBER_TOKENS_EXTENDED : NUMBER_TOKENS_STANDARD;
   const HEX_POSITIONS = game.isExtended ? HEX_POSITIONS_EXTENDED : HEX_POSITIONS_STANDARD;
   
-  // Shuffle terrain and numbers
-  const shuffledTerrain = shuffle(TERRAIN_DISTRIBUTION);
-  const shuffledNumbers = shuffle(NUMBER_TOKENS);
-  
-  let numberIndex = 0;
-  let desertHex = null;
-  
-  HEX_POSITIONS.forEach((pos, i) => {
-    const terrain = shuffledTerrain[i];
-    const key = hexKey(pos.q, pos.r);
-    
-    game.hexes[key] = {
-      q: pos.q,
-      r: pos.r,
-      terrain: terrain.name,
-      resource: terrain.resource,
-      color: terrain.color,
-      number: terrain.name === 'desert' ? null : shuffledNumbers[numberIndex++]
-    };
-    
-    if (terrain.name === 'desert') {
-      desertHex = key;
-    }
-  });
-  
+  const { hexes, desertHex } = layOutBoard(HEX_POSITIONS, TERRAIN_DISTRIBUTION, NUMBER_TOKENS);
+  game.hexes = hexes;
   game.robber = desertHex;
   
   return { success: true };
@@ -1095,9 +1154,9 @@ export function rollDice(game, playerId) {
     return { success: true, roll: game.diceRoll, resourceGains: null };
   } else {
     // Distribute resources
-    const gains = distributeResources(game, total);
+    const { gains, shortages } = distributeResources(game, total);
     game.turnPhase = 'main';
-    return { success: true, roll: game.diceRoll, resourceGains: gains };
+    return { success: true, roll: game.diceRoll, resourceGains: gains, shortages };
   }
 }
 
@@ -1111,10 +1170,10 @@ export function rollDice(game, playerId) {
  * IMPORTANT: Uses hex-vertex deduplication to prevent double-counting
  * but allows a settlement at intersection of 2 same-resource hexes to get both.
  * 
- * @returns Object mapping playerIndex to resources gained
+ * @returns { gains: playerIndex -> resources paid, shortages: [{ resource, owed, paid }] }
  */
 function distributeResources(game, roll) {
-  // Track what each player receives
+  // What each player is owed. Paid out below, subject to the bank.
   const gains = {};
   game.players.forEach((_, idx) => {
     gains[idx] = { brick: 0, lumber: 0, wool: 0, grain: 0, ore: 0 };
@@ -1139,16 +1198,34 @@ function distributeResources(game, roll) {
           if (processedHexVertices.has(hexVertexKey)) continue;
           processedHexVertices.add(hexVertexKey);
           
-          const player = game.players[buildingInfo.owner];
           const amount = buildingInfo.type === 'city' ? 2 : 1;
-          player.resources[hex.resource] += amount;
           gains[buildingInfo.owner][hex.resource] += amount;
         }
       }
     }
   });
   
-  return gains;
+  // Shortage rule (official): if the bank can't pay everyone owed a
+  // resource, nobody gets it, unless only one player is owed it, who then
+  // takes what is left.
+  const bank = bankCounts(game);
+  const shortages = [];
+  for (const r of RESOURCE_KEYS) {
+    const owed = Object.keys(gains).filter((i) => gains[i][r] > 0);
+    const total = owed.reduce((n, i) => n + gains[i][r], 0);
+    if (total === 0 || total <= bank[r]) continue;
+    if (owed.length === 1) {
+      gains[owed[0]][r] = bank[r];
+      shortages.push({ resource: r, owed: total, paid: bank[r] });
+    } else {
+      for (const i of owed) gains[i][r] = 0;
+      shortages.push({ resource: r, owed: total, paid: 0 });
+    }
+  }
+  for (const [i, g] of Object.entries(gains)) {
+    for (const r of RESOURCE_KEYS) game.players[i].resources[r] += g[r];
+  }
+  return { gains, shortages };
 }
 
 /** 
@@ -1238,16 +1315,25 @@ export function moveRobber(game, playerId, hexKey, stealFromPlayerId) {
   // Validate the steal target BEFORE moving the robber so a bad target leaves
   // the game untouched. The victim must have a settlement/city on the target
   // hex — the client only offers those players, but the server decides.
+  const onHex = getPlayersOnHex(game, hexKey, game.currentPlayerIndex);
+  const handSize = (idx) => sumResources(game.players[idx].resources);
+  // Official rule (F15): stealing isn't optional. If anyone on the hex holds
+  // a card, the mover must take one from one of them.
+  const withCards = onHex.filter((idx) => handSize(idx) > 0);
   let victimIndex = -1;
   if (stealFromPlayerId) {
     victimIndex = game.players.findIndex(p => p.id === stealFromPlayerId);
     if (victimIndex === -1 || victimIndex === game.currentPlayerIndex) {
       return { success: false, error: 'Invalid steal target' };
     }
-    const onHex = getPlayersOnHex(game, hexKey, game.currentPlayerIndex);
     if (!onHex.includes(victimIndex)) {
       return { success: false, error: 'That player has no building on this hex' };
     }
+    if (handSize(victimIndex) === 0 && withCards.length > 0) {
+      return { success: false, error: `${game.players[victimIndex].name} has no cards; pick someone who does` };
+    }
+  } else if (withCards.length > 0) {
+    return { success: false, error: 'Pick a player on this hex to steal from' };
   }
   
   game.robber = hexKey;
@@ -1347,7 +1433,7 @@ export function placeSettlement(game, playerId, vKey) {
       return { success: false, error: 'You already placed your settlement — place a road' };
     }
   } else if (!canPlayerBuildNow(game, playerId)) {
-    return { success: false, error: 'Cannot build now' };
+    return notNowError(game, playerId, 'Cannot build now');
   }
   
   const validation = canPlaceSettlement(game, playerId, vKey, isSetup);
@@ -1375,6 +1461,9 @@ export function placeSettlement(game, playerId, vKey) {
     if (game.setupPhase === 1) {
       giveInitialResources(game, vKey, playerIndex);
     }
+  } else {
+    // A settlement on an opponent's road splits it; recount everyone (F06).
+    updateLongestRoad(game);
   }
   
   checkWinner(game);
@@ -1399,7 +1488,7 @@ function giveInitialResources(game, vKey, playerIndex) {
   
   adjacentHexes.forEach(({ hq, hr }) => {
     const hex = game.hexes[hexKey(hq, hr)];
-    if (hex && hex.resource) {
+    if (hex && hex.resource && bankCounts(game)[hex.resource] > 0) {
       player.resources[hex.resource]++;
     }
   });
@@ -1484,38 +1573,17 @@ export function canPlaceRoad(game, playerId, eKey) {
     // Use areVerticesEqual to handle equivalent vertex keys (same physical position, different hex reference)
     connected = endVertices.some(vKey => areVerticesEqual(vKey, lastSettlement));
     if (!connected) return { valid: false, error: 'Road must connect to your new settlement' };
-  } else if (game.freeRoads > 0) {
-    // Free road from road building card - must connect to own network
-    connected = endVertices.some(vKey => {
-      // Check if player has a building at this vertex or any equivalent vertex
-      if (hasPlayerBuildingAtVertex(game, vKey, playerIndex)) return true;
-      
-      // Check if player has a road at any adjacent edge (checking all equivalent edges)
-      const vEdges = getVertexEdges(vKey);
-      return vEdges.some(ve => hasPlayerRoadAtEdge(game, ve, playerIndex));
-    });
   } else {
-    // Normal placement - must connect to own building or road
+    // Main game (bought road or a free road from Road Building): the road
+    // must touch the player's own building, or the player's own road at a
+    // corner that has no opponent building on it. An opponent's settlement
+    // or city blocks the connection there (F09).
     connected = endVertices.some(vKey => {
-      // Check if player has a building at this vertex or any equivalent vertex
       if (hasPlayerBuildingAtVertex(game, vKey, playerIndex)) return true;
-      
-      // Check if player has a road at any adjacent edge (checking all equivalent edges)
-      // Exclude the edge being placed
-      const vEdges = getVertexEdges(vKey);
-      return vEdges.some(ve => {
-        // Check if this is the same edge we're trying to place (need to check equivalents)
-        const veMatch = ve.match(/e_(-?\d+)_(-?\d+)_(\d+)/);
-        const eKeyMatch = eKey.match(/e_(-?\d+)_(-?\d+)_(\d+)/);
-        if (veMatch && eKeyMatch) {
-          const veEquivs = getEquivalentEdges(parseInt(veMatch[1]), parseInt(veMatch[2]), parseInt(veMatch[3]));
-          const isCurrentEdge = veEquivs.some(eq => 
-            eq.q === parseInt(eKeyMatch[1]) && eq.r === parseInt(eKeyMatch[2]) && eq.dir === parseInt(eKeyMatch[3])
-          );
-          if (isCurrentEdge) return false;
-        }
-        return hasPlayerRoadAtEdge(game, ve, playerIndex);
-      });
+      if (hasOpponentBuildingAtVertex(game, vKey, playerIndex)) return false;
+      // The road being placed isn't on the board yet, so any road found
+      // here is a different one.
+      return getVertexEdges(vKey).some(ve => hasPlayerRoadAtEdge(game, ve, playerIndex));
     });
   }
   
@@ -1567,7 +1635,7 @@ export function placeRoad(game, playerId, eKey) {
     if (!isCurrentPlayer(game, playerId)) return { success: false, error: 'Not your turn' };
     if (game.setupTurn?.road) return { success: false, error: 'You already placed your road' };
   } else if (!canPlayerBuildNow(game, playerId)) {
-    return { success: false, error: 'Cannot build now' };
+    return notNowError(game, playerId, 'Cannot build now');
   }
   
   const validation = canPlaceRoad(game, playerId, eKey);
@@ -1615,7 +1683,7 @@ export function upgradeToCity(game, playerId, vKey) {
   
   // Allow building on regular turn or during special building phase
   if (!canPlayerBuildNow(game, playerId)) {
-    return { success: false, error: 'Cannot build now' };
+    return notNowError(game, playerId, 'Cannot build now');
   }
   
   const player = game.players[playerIndex];
@@ -1663,7 +1731,7 @@ export function buyDevCard(game, playerId) {
   
   // Allow buying on regular turn or during special building phase
   if (!canPlayerBuildNow(game, playerId)) {
-    return { success: false, error: 'Cannot buy now' };
+    return notNowError(game, playerId, 'Cannot buy now');
   }
   
   const player = game.players[playerIndex];
@@ -1728,6 +1796,10 @@ export function playDevCard(game, playerId, cardType, params = {}) {
   // Can't play cards bought this turn (except VP which is auto-played)
   const cardIndex = player.developmentCards.indexOf(cardType);
   if (cardIndex === -1) {
+    // F32: say why when the card was bought this turn.
+    if (player.newDevCards.includes(cardType)) {
+      return { success: false, error: 'A card bought this turn can be played from your next turn' };
+    }
     return { success: false, error: 'You do not have this card' };
   }
   
@@ -1739,9 +1811,30 @@ export function playDevCard(game, playerId, cardType, params = {}) {
   if (cardType === DEV_CARDS.MONOPOLY && !isResourceKey(params?.resource)) {
     return { success: false, error: 'Must specify a valid resource' };
   }
+  // Year of Plenty is one action (F20): both picks come with the play, and
+  // the bank must hold them, so nothing is left hanging across phases.
+  let plenty = null;
+  if (cardType === DEV_CARDS.YEAR_OF_PLENTY) {
+    const picks = params?.resources;
+    if (!Array.isArray(picks) || picks.length !== 2 || !picks.every(isResourceKey)) {
+      return { success: false, error: 'Pick two resources' };
+    }
+    const bank = bankCounts(game);
+    for (const r of RESOURCE_KEYS) {
+      const want = picks.filter((x) => x === r).length;
+      if (want > bank[r]) {
+        return { success: false, error: `The bank has only ${bank[r]} ${r}` };
+      }
+    }
+    plenty = picks;
+  }
   
   // Remove card
   player.developmentCards.splice(cardIndex, 1);
+  
+  // What happened, for the announcement everyone sees (U34). Monopoly
+  // hand-overs and Year of Plenty picks are public at a real table too.
+  const played = {};
   
   switch (cardType) {
     case DEV_CARDS.KNIGHT:
@@ -1752,22 +1845,28 @@ export function playDevCard(game, playerId, cardType, params = {}) {
       
     case DEV_CARDS.ROAD_BUILDING:
       game.freeRoads = Math.min(2, player.roads);
+      played.freeRoads = game.freeRoads;
       break;
       
     case DEV_CARDS.YEAR_OF_PLENTY:
-      game.yearOfPlentyPicks = 2;
+      for (const r of plenty) player.resources[r]++;
+      played.resources = [...plenty];
       break;
       
     case DEV_CARDS.MONOPOLY: {
       // Take all of that resource from other players
       let totalStolen = 0;
+      const takenFrom = [];
       game.players.forEach((p, idx) => {
         if (idx !== playerIndex) {
-          totalStolen += p.resources[params.resource];
+          const n = p.resources[params.resource];
+          if (n > 0) takenFrom.push({ playerId: p.id, amount: n });
+          totalStolen += n;
           p.resources[params.resource] = 0;
         }
       });
       player.resources[params.resource] += totalStolen;
+      played.monopoly = { resource: params.resource, total: totalStolen, takenFrom };
       break;
     }
   }
@@ -1775,36 +1874,7 @@ export function playDevCard(game, playerId, cardType, params = {}) {
   // Mark that a dev card was played this turn
   game.devCardPlayedThisTurn = true;
   
-  return { success: true };
-}
-
-/** Year of Plenty card effect - pick 2 free resources from the bank */
-export function yearOfPlentyPick(game, playerId, resource) {
-  const inactive = assertActive(game);
-  if (inactive) return inactive;
-  
-  const playerIndex = game.players.findIndex(p => p.id === playerId);
-  if (playerIndex === -1) {
-    return { success: false, error: 'Player not found' };
-  }
-  
-  if (game.currentPlayerIndex !== playerIndex) {
-    return { success: false, error: 'Not your turn' };
-  }
-  
-  if (game.yearOfPlentyPicks <= 0) {
-    return { success: false, error: 'No year of plenty picks remaining' };
-  }
-  
-  if (!isResourceKey(resource)) {
-    return { success: false, error: `Invalid resource: ${resource}` };
-  }
-  
-  const player = game.players[playerIndex];
-  player.resources[resource]++;
-  game.yearOfPlentyPicks--;
-  
-  return { success: true };
+  return { success: true, played };
 }
 
 // ============================================================================
@@ -1900,6 +1970,10 @@ export function bankTrade(game, playerId, giveResource, giveAmount, getResource)
     return { success: false, error: 'Not enough resources' };
   }
   
+  if (bankCounts(game)[getResource] < 1) {
+    return { success: false, error: `The bank has no ${getResource} left` };
+  }
+  
   player.resources[giveResource] -= giveAmount;
   player.resources[getResource] += 1;
   
@@ -1928,8 +2002,13 @@ export function proposeTrade(game, playerId, offer, request) {
   if (badOffer) return { success: false, error: badOffer };
   const badRequest = validateResourceMap(request, 'request');
   if (badRequest) return { success: false, error: badRequest };
-  if (sumResources(offer) + sumResources(request) === 0) {
-    return { success: false, error: 'Trade must include at least one resource' };
+  // Official trade rules (F14): no gifts and no asking for free cards, and
+  // a resource can't be on both sides (like-for-like swaps).
+  if (sumResources(offer) === 0 || sumResources(request) === 0) {
+    return { success: false, error: 'A trade must give at least one card and ask for at least one' };
+  }
+  if (RESOURCE_KEYS.some((r) => (offer[r] ?? 0) > 0 && (request[r] ?? 0) > 0)) {
+    return { success: false, error: "A trade can't give and ask for the same resource" };
   }
   
   const player = game.players[playerIndex];
@@ -1973,6 +2052,12 @@ export function respondToTrade(game, playerId, accept) {
   
   if (accept) {
     const offerer = game.players[game.tradeOffer.from];
+    
+    // F33: trading belongs to the proposer's main phase. If they have since
+    // played a Knight and are moving the robber, the offer waits.
+    if (game.turnPhase !== 'main' || game.currentPlayerIndex !== game.tradeOffer.from) {
+      return { success: false, error: `${offerer.name} can't trade right now` };
+    }
     
     // The offerer may have spent the offered goods (bank trade, build) since
     // proposing. Re-check so neither side can go negative. A failed call must
@@ -2066,15 +2151,13 @@ export function endTurn(game, playerId) {
     return { success: false, error: 'Cannot end turn now' };
   }
   
-  // Move new dev cards to regular cards
-  const player = game.players[playerIndex];
-  player.developmentCards.push(...player.newDevCards);
-  player.newDevCards = [];
+  // Cards bought this turn (by anyone) become playable from the owner's
+  // next turn.
+  unlockNewDevCards(game);
   
   // Cancel any pending trade and reset turn-based flags
   game.tradeOffer = null;
   game.freeRoads = 0;
-  game.yearOfPlentyPicks = 0;
   game.devCardPlayedThisTurn = false;
   game.hasRolledThisTurn = false;
   
@@ -2095,6 +2178,8 @@ export function endTurn(game, playerId) {
   game.currentPlayerIndex = (game.currentPlayerIndex + 1) % game.players.length;
   game.turnPhase = 'roll';
   game.diceRoll = null;
+  // Points they gained during others' turns count now (F07).
+  checkWinner(game);
   
   return { success: true };
 }
@@ -2114,7 +2199,7 @@ export function endSpecialBuild(game, playerId) {
   const playerIndex = game.players.findIndex(p => p.id === playerId);
   
   if (game.specialBuildIndex !== playerIndex) {
-    return { success: false, error: 'Not your turn to special build' };
+    return { success: false, error: 'Not your turn' };
   }
   
   // Move to next player in special building phase
@@ -2130,6 +2215,11 @@ export function endSpecialBuild(game, playerId) {
     game.turnPhase = 'roll';
     game.diceRoll = null;
     game.hasRolledThisTurn = false;
+    // Cards bought in Special Building slots are playable on the buyers'
+    // own next turns, not a turn later (F10).
+    unlockNewDevCards(game);
+    // Points the next player gained during others' turns count now (F07).
+    checkWinner(game);
     return { success: true, specialBuildingPhaseEnded: true };
   }
   
@@ -2137,11 +2227,36 @@ export function endSpecialBuild(game, playerId) {
   return { success: true };
 }
 
+/**
+ * Cards can't be played in the turn they were bought. Called whenever the
+ * turn passes: every card bought so far (on your own turn or in someone
+ * else's Special Building slot) is then playable on your next turn.
+ */
+function unlockNewDevCards(game) {
+  for (const p of game.players) {
+    if (p.newDevCards?.length) {
+      p.developmentCards.push(...p.newDevCards);
+      p.newDevCards = [];
+    }
+  }
+}
+
 /** Check if a player can currently act in the special building phase */
 export function canSpecialBuild(game, playerId) {
   if (!game.specialBuildingPhase) return false;
   const playerIndex = game.players.findIndex(p => p.id === playerId);
   return game.specialBuildIndex === playerIndex;
+}
+
+/**
+ * Why a build or purchase is refused (F35): "Not your turn" when it is
+ * someone else's turn (and not your Special Building slot), otherwise the
+ * phase-specific message.
+ */
+function notNowError(game, playerId, phaseMessage) {
+  const idx = game.players.findIndex(p => p.id === playerId);
+  const yours = game.currentPlayerIndex === idx || (game.specialBuildingPhase && game.specialBuildIndex === idx);
+  return { success: false, error: yours ? phaseMessage : 'Not your turn' };
 }
 
 /** Check if a player can currently build (regular turn or special building phase) */
@@ -2218,71 +2333,92 @@ function deductResources(player, costs) {
 // LONGEST ROAD CALCULATION
 // ============================================================================
 
-/** 
- * Calculate a player's longest continuous road using Depth-First Search
- * 
- * Key rules:
- * - Roads must be connected to count
- * - Opponent settlements break road continuity at that vertex
- * - Own settlements do NOT break continuity
- * - Can traverse circular paths but each road segment only counts once per path
- * 
+/**
+ * A player's longest road per the official rules: the longest TRAIL through
+ * their own roads, where each road is used at most once and a fork doesn't
+ * add its branches together (a Y of three roads is 2, not 3). A trail may
+ * start or end at a corner holding an opponent's settlement or city but may
+ * not pass through it. Own buildings don't break a road.
+ *
+ * Roads and corners are reduced to physical ids first, because one physical
+ * edge or corner has several (hex, direction) keys.
+ *
+ * Worst case is exponential in the number of roads, but a player owns at
+ * most 15 and corners have at most 3 roads, so this stays well under a
+ * millisecond in practice.
+ *
  * @returns The length of the longest continuous road for this player
  */
 function calculateRoadLength(game, playerIndex) {
-  const playerEdges = Object.entries(game.edges)
-    .filter(([_, edge]) => edge.road && edge.owner === playerIndex)
-    .map(([key, _]) => key);
-  
-  if (playerEdges.length === 0) return 0;
-  
-  let maxLength = 0;
-  const visited = new Set();
-  
-  // Helper to get canonical edge key for visited tracking
-  function getCanonicalEdgeKey(eKey) {
-    const match = eKey.match(/e_(-?\d+)_(-?\d+)_(\d+)/);
-    if (!match) return eKey;
-    const equivs = getEquivalentEdges(parseInt(match[1]), parseInt(match[2]), parseInt(match[3]));
-    // Use the edge key with smallest coordinates as canonical
-    equivs.sort((a, b) => a.q - b.q || a.r - b.r || a.dir - b.dir);
-    return edgeKey(equivs[0].q, equivs[0].r, equivs[0].dir);
+  const seen = new Set();
+  /** @type {[string, string][]} each physical road as its two corner ids */
+  const roads = [];
+  for (const [eKey, edge] of Object.entries(game.edges)) {
+    if (!edge.road || edge.owner !== playerIndex) continue;
+    const e = parseEdgeKeyParts(eKey);
+    if (!e) continue;
+    const canon = canonicalEdgeId(e.q, e.r, e.dir);
+    if (seen.has(canon)) continue;
+    seen.add(canon);
+    const [a, b] = getEdgeVertices(e.q, e.r, e.dir).map(canonicalVertexId);
+    roads.push([a, b]);
   }
-  
-  function dfs(edgeKey, length) {
-    const canonical = getCanonicalEdgeKey(edgeKey);
-    if (visited.has(canonical)) return;
-    visited.add(canonical);
-    maxLength = Math.max(maxLength, length);
-    
-    // Get vertices of this edge
-    const match = edgeKey.match(/e_(-?\d+)_(-?\d+)_(\d+)/);
-    if (!match) return;
-    
-    const vertices = getEdgeVertices(parseInt(match[1]), parseInt(match[2]), parseInt(match[3]));
-    
-    for (const vKey of vertices) {
-      // Check if opponent has a settlement here (breaks road) - check all equivalent vertices
-      if (hasOpponentBuildingAtVertex(game, vKey, playerIndex)) continue;
-      
-      // Get adjacent edges and check for player's roads (checking all equivalents)
-      const adjEdges = getVertexEdges(vKey);
-      for (const adjEdge of adjEdges) {
-        const adjCanonical = getCanonicalEdgeKey(adjEdge);
-        if (!visited.has(adjCanonical) && hasPlayerRoadAtEdge(game, adjEdge, playerIndex)) {
-          dfs(adjEdge, length + 1);
-        }
-      }
+  if (roads.length === 0) return 0;
+
+  const incident = new Map(); // corner id -> road indices
+  roads.forEach(([a, b], i) => {
+    if (!incident.has(a)) incident.set(a, []);
+    if (!incident.has(b)) incident.set(b, []);
+    incident.get(a).push(i);
+    incident.get(b).push(i);
+  });
+  const blockedCache = new Map();
+  const blocked = (corner) => {
+    if (!blockedCache.has(corner)) blockedCache.set(corner, hasOpponentBuildingAtVertex(game, corner, playerIndex));
+    return blockedCache.get(corner);
+  };
+
+  const used = new Array(roads.length).fill(false);
+  let best = 0;
+  const walk = (at, length) => {
+    if (length > best) best = length;
+    if (blocked(at)) return; // can arrive here, can't pass through
+    for (const i of incident.get(at)) {
+      if (used[i]) continue;
+      used[i] = true;
+      const [a, b] = roads[i];
+      walk(a === at ? b : a, length + 1);
+      used[i] = false;
     }
-    
-    visited.delete(canonical);
-  }
-  
-  for (const startEdge of playerEdges) {
-    dfs(startEdge, 1);
-  }
-  
-  return maxLength;
+  };
+  roads.forEach(([a, b], i) => {
+    used[i] = true;
+    walk(b, 1); // start at a, head to b
+    walk(a, 1); // start at b, head to a
+    used[i] = false;
+  });
+  return best;
+}
+
+function parseEdgeKeyParts(eKey) {
+  const m = /^e_(-?\d+)_(-?\d+)_(\d)$/.exec(eKey);
+  return m ? { q: +m[1], r: +m[2], dir: +m[3] } : null;
+}
+
+/** One id per physical corner: the smallest of its equivalent (q, r, dir) keys. */
+function canonicalVertexId(vKey) {
+  const m = /^v_(-?\d+)_(-?\d+)_(\d)$/.exec(vKey);
+  if (!m) return vKey;
+  const eq = getEquivalentVertices(+m[1], +m[2], +m[3]);
+  eq.sort((x, y) => x.q - y.q || x.r - y.r || x.dir - y.dir);
+  return vertexKey(eq[0].q, eq[0].r, eq[0].dir);
+}
+
+/** One id per physical edge: the smallest of its equivalent (q, r, dir) keys. */
+function canonicalEdgeId(q, r, dir) {
+  const eq = getEquivalentEdges(q, r, dir);
+  eq.sort((x, y) => x.q - y.q || x.r - y.r || x.dir - y.dir);
+  return edgeKey(eq[0].q, eq[0].r, eq[0].dir);
 }
 
 /** Check if an opponent has a building at a vertex (breaks road continuity) */
@@ -2455,25 +2591,28 @@ function updateLargestArmy(game) {
 // ============================================================================
 
 /** 
- * Check if any player has won (10+ victory points)
- * When game ends, reveals all hidden VP cards and updates final scores
+ * Check whether the player whose turn it is has won (10+ victory points).
+ *
+ * Official rule: you can only win on your own turn. Points gained during
+ * someone else's turn (a Special Building purchase, a recount that hands you
+ * Longest Road) count, but the win waits until your turn starts, where
+ * endTurn / endSpecialBuild call this again (F07).
+ *
+ * When the game ends, every hidden VP card is revealed in the final scores.
  */
 function checkWinner(game) {
-  for (const player of game.players) {
-    // Total VP = visible VP + hidden VP from dev cards
-    const totalVP = player.victoryPoints + (player.hiddenVictoryPoints || 0);
-    if (totalVP >= 10) {
-      game.phase = 'finished';
-      game.winner = player.id;
-      
-      // Reveal ALL players' hidden VPs when game ends (so everyone can see final scores)
-      for (const p of game.players) {
-        const pTotalVP = p.victoryPoints + (p.hiddenVictoryPoints || 0);
-        p.victoryPoints = pTotalVP;
-        p.hiddenVictoryPoints = 0;
-      }
-      return;
-    }
+  if (game.phase === 'finished') return;
+  const player = game.players[game.currentPlayerIndex];
+  if (!player) return;
+  // Total VP = visible VP + hidden VP from dev cards
+  const totalVP = player.victoryPoints + (player.hiddenVictoryPoints || 0);
+  if (totalVP < 10) return;
+  game.phase = 'finished';
+  game.winner = player.id;
+  // Reveal ALL players' hidden VPs when game ends (so everyone can see final scores)
+  for (const p of game.players) {
+    p.victoryPoints = p.victoryPoints + (p.hiddenVictoryPoints || 0);
+    p.hiddenVictoryPoints = 0;
   }
 }
 
@@ -2513,6 +2652,7 @@ export function getPlayerView(game, playerId) {
     myIndex: playerIndex,
     myPorts: getPlayerPorts(game, playerIndex),
     tradeRatios,
+    bank: bankCounts(game),
     hasRolledThisTurn: game.hasRolledThisTurn
   };
 }
@@ -2530,6 +2670,7 @@ function publicPlayer(p, revealed) {
     id: p.id,
     name: p.name,
     color: p.color,
+    colorIndex: p.colorIndex,
     turnOrder: p.turnOrder,
     resources: revealed ? p.resources : Object.values(p.resources).reduce((a, b) => a + b, 0),
     developmentCards: revealed ? p.developmentCards : p.developmentCards.length,

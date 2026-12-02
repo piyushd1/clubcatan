@@ -183,15 +183,17 @@ function testComplexLongestRoad() {
     
     const firstHolder = game.longestRoadPlayer;
     assert(firstHolder === 0, 'Player 0 gets longest road with 5 roads');
-    assert(game.players[0].victoryPoints >= 3, 'Player 0 has at least 3 VP (1 settlement + 2 longest road)');
+    assert(game.players[0].roadLength === 5, 'Player 0 road is exactly 5');
+    assert(game.players[0].victoryPoints === 3, 'Player 0 has 3 VP (1 settlement + 2 longest road)');
     
-    // Player 1 builds 6 roads - should take it
-    placeSettlement(game, 1, 'v_1_0_0');
+    // Player 1 builds a ring of 6 on hex (0,2), clear of Player 0's roads
+    placeSettlement(game, 1, 'v_0_2_0');
     for (let i = 0; i < 6; i++) {
-      placeRoad(game, 1, `e_1_0_${i}`);
+      placeRoad(game, 1, `e_0_2_${i}`);
     }
     GameLogic.updateLongestRoad(game);
     
+    assert(game.players[1].roadLength === 6, 'Player 1 ring is exactly 6');
     assert(game.longestRoadPlayer === 1, 'Player 1 takes longest road with 6 roads');
     assert(game.players[1].hasLongestRoad === true, 'Player 1 hasLongestRoad flag');
     assert(game.players[0].hasLongestRoad === false, 'Player 0 lost longest road');
@@ -223,7 +225,9 @@ function testComplexLongestRoad() {
     GameLogic.updateLongestRoad(game);
     
     log(`  Multi-hex road length: ${game.players[0].roadLength}`, 'yellow');
-    assert(game.players[0].roadLength >= 5, 'Roads across multiple hexes are connected');
+    // e_1_0_4 is the same physical edge as e_0_0_1, so this is 5 roads with a
+    // fork at (0,0) v2: the best trail is v0-v1-v2-(1,0)v3-(1,0)v2 = 4.
+    assert(game.players[0].roadLength === 4, 'Multi-hex road with a fork: longest trail is 4 (F05)');
   }
   
   logSubSection('2.3 Road Cut by Opponent Settlement (Linear Road)');
@@ -251,8 +255,10 @@ function testComplexLongestRoad() {
     const afterCut = game.players[0].roadLength;
     log(`  Linear road length after cut: ${afterCut}`, 'yellow');
     
-    // Road should be shorter after being cut (2 segments: 2 roads and 4 roads)
-    assert(afterCut < beforeCut, 'Linear road length decreases when cut by opponent settlement');
+    // e_0_1_5 duplicates e_0_0_2, so 5 roads with a fork at v2: trail v0..v4 = 4.
+    // The cut at v2 leaves pieces of 2, 2 and 1.
+    assert(beforeCut === 4, 'Forked road before the cut: longest trail is 4');
+    assert(afterCut === 2, 'After the cut at v2 the longest piece is 2 (F05)');
   }
   
   logSubSection('2.3b Circular Road - Not Broken by Single Settlement');
@@ -278,6 +284,7 @@ function testComplexLongestRoad() {
     
     // Circular road is NOT broken because you can still traverse all 6 edges
     // by going around the other direction (avoiding v2)
+    assert(beforeCut === 6, 'Ring of 6 counts 6');
     assert(afterCut === beforeCut, 'Circular road maintains length (can go around settlement)');
   }
   
@@ -308,7 +315,8 @@ function testComplexLongestRoad() {
     
     log(`  Forked road length: ${game.players[0].roadLength}`, 'yellow');
     // The longest continuous path should find the best route through the fork
-    assert(game.players[0].roadLength >= 5, 'Fork road calculation finds longest path');
+    // Fork at (0,0) v4: v2-v1-v0-v5-v4 then one branch = 5; branches don't add.
+    assert(game.players[0].roadLength === 5, 'Fork road: longest trail is exactly 5 (F05)');
   }
   
   logSubSection('2.5 Circular Road with Branch');
@@ -330,8 +338,9 @@ function testComplexLongestRoad() {
     GameLogic.updateLongestRoad(game);
     
     log(`  Circle + branch road length: ${game.players[0].roadLength}`, 'yellow');
-    // Should count the circle (6) + best branch (2) but not double-count
-    assert(game.players[0].roadLength >= 6, 'Circular road with branch calculated correctly');
+    // e_0_-1_2 duplicates the ring's e_0_0_5, so this is the ring (6) plus a
+    // one-road branch at v0: the trail branch-v0-around-v0 uses all 7.
+    assert(game.players[0].roadLength === 7, 'Ring plus a branch: trail uses all 7 roads');
   }
   
   logSubSection('2.6 Three-Way Tie - No One Gets It');
@@ -342,11 +351,11 @@ function testComplexLongestRoad() {
     placeSettlement(game, 0, 'v_0_0_0');
     for (let i = 0; i < 5; i++) placeRoad(game, 0, `e_0_0_${i}`);
     
-    placeSettlement(game, 1, 'v_1_0_0');
-    for (let i = 0; i < 5; i++) placeRoad(game, 1, `e_1_0_${i}`);
+    placeSettlement(game, 1, 'v_0_2_0');
+    for (let i = 0; i < 5; i++) placeRoad(game, 1, `e_0_2_${i}`);
     
-    placeSettlement(game, 2, 'v_-1_0_0');
-    for (let i = 0; i < 5; i++) placeRoad(game, 2, `e_-1_0_${i}`);
+    placeSettlement(game, 2, 'v_0_-2_0');
+    for (let i = 0; i < 5; i++) placeRoad(game, 2, `e_0_-2_${i}`);
     
     GameLogic.updateLongestRoad(game);
     
@@ -357,10 +366,8 @@ function testComplexLongestRoad() {
     
     // In a three-way tie with no current holder, no one should get it
     // Per Catan rules: if there's a tie and no one currently has it, no one gets it
-    if (game.players[0].roadLength === game.players[1].roadLength && 
-        game.players[1].roadLength === game.players[2].roadLength) {
-      assert(game.longestRoadPlayer === null, 'Three-way tie: no one gets longest road');
-    }
+    assert([0, 1, 2].every((i) => game.players[i].roadLength === 5), 'All three roads are exactly 5');
+    assert(game.longestRoadPlayer === null, 'Three-way tie: no one gets longest road');
   }
   
   logSubSection('2.7 Current Holder Keeps on Tie');
@@ -374,9 +381,11 @@ function testComplexLongestRoad() {
     
     assert(game.longestRoadPlayer === 0, 'Player 0 has longest road');
     
-    // Player 1 ties with 5 roads
-    placeSettlement(game, 1, 'v_1_0_0');
-    for (let i = 0; i < 5; i++) placeRoad(game, 1, `e_1_0_${i}`);
+    // Player 1 ties with 5 roads on hex (0,2)
+    placeSettlement(game, 1, 'v_0_2_0');
+    for (let i = 0; i < 5; i++) placeRoad(game, 1, `e_0_2_${i}`);
+    GameLogic.updateLongestRoad(game);
+    assert(game.players[1].roadLength === 5, 'Player 1 road is exactly 5');
     GameLogic.updateLongestRoad(game);
     
     // Current holder (Player 0) should keep it
@@ -408,10 +417,10 @@ function testComplexLongestRoad() {
     
     log(`  Road length after cut: ${game.players[0].roadLength}`, 'yellow');
     
-    // If road is now < 5, player loses longest road
-    if (game.players[0].roadLength < 5) {
-      assert(game.longestRoadPlayer === null, 'Longest road lost when cut below 5');
-    }
+    // Pieces of 2 (v0-v2) and 3 (v2-v5).
+    assert(game.players[0].roadLength === 3, 'Cut line: longest piece is 3');
+    assert(game.longestRoadPlayer === null, 'Longest road lost when cut below 5');
+    assert(game.players[0].victoryPoints === 1, 'The 2 VP go with it');
   }
 }
 
@@ -437,16 +446,16 @@ function testEdgeVertexEquivalence() {
     GameLogic.updateLongestRoad(game);
     
     log(`  Road count: 5, Calculated length: ${game.players[0].roadLength}`, 'yellow');
-    assert(game.players[0].roadLength >= 5, 'Roads under different equiv keys still counted');
+    assert(game.players[0].roadLength === 5, 'Roads under different equivalent keys count once each: 5');
   }
   
   logSubSection('3.2 Opponent Building at Equivalent Vertex Breaks Road');
   {
     const game = createTestGame();
     
-    // Player 0 builds roads
+    // Player 0 builds a line of 5 around hex (0,0)
     placeSettlement(game, 0, 'v_0_0_0');
-    for (let i = 0; i < 6; i++) {
+    for (let i = 0; i < 5; i++) {
       placeRoad(game, 0, `e_0_0_${i}`);
     }
     
@@ -461,7 +470,8 @@ function testEdgeVertexEquivalence() {
     const after = game.players[0].roadLength;
     
     log(`  Before: ${before}, After: ${after}`, 'yellow');
-    assert(after <= before, 'Settlement at equivalent vertex affects road calculation');
+    assert(before === 5, 'Line is 5 before the cut');
+    assert(after === 3, 'Settlement under an equivalent key cuts the line to 3');
   }
 }
 
@@ -515,10 +525,85 @@ function testUserScenario() {
     assert(game.players[1].roadLength === 4, 
            'Red only has their own 4 roads counted (not Pink roads)');
     
-    if (game.players[0].roadLength >= 5) {
-      assert(game.longestRoadPlayer === 0, 
-             'Pink (Player 0) has longest road, NOT Red');
+    // Pink: ring of 6 (e_-2_0_1 duplicates e_-1_0_4) plus a branch, with Red's
+    // settlement on the ring at (-1,0) v1. Trails can't pass through it: 6.
+    assert(game.players[0].roadLength === 6, 'Pink longest trail is exactly 6');
+    assert(game.longestRoadPlayer === 0, 
+           'Pink (Player 0) has longest road, NOT Red');
+  }
+}
+
+// =============================================================================
+// TEST 5: OFFICIAL TRAIL RULE AND RECOUNTS (F05, F06, F28)
+// =============================================================================
+function testOfficialTrails() {
+  logSection('5. OFFICIAL TRAIL RULE AND RECOUNTS (F05, F06, F28)');
+
+  logSubSection('5.1 A fork does not add its branches together');
+  {
+    // Three roads meeting at (0,0) v1: v0-v1, v1-v2, and the outward road.
+    const game = createTestGame();
+    ['e_0_0_0', 'e_0_0_1', 'e_1_-1_2'].forEach((e) => placeRoad(game, 0, e));
+    GameLogic.updateLongestRoad(game);
+    assert(game.players[0].roadLength === 2, 'Y of three roads counts 2 (the old search said 3)');
+
+    // Two more roads on two of the arms: the best trail runs arm-fork-arm = 4.
+    placeRoad(game, 0, 'e_1_-1_1');
+    placeRoad(game, 0, 'e_0_0_2');
+    GameLogic.updateLongestRoad(game);
+    assert(game.players[0].roadLength === 4, 'Y with two extended arms counts 4, not 5');
+  }
+
+  // A player holding Longest Road on a line of 5 around hex (0,0), and an
+  // opponent with a road that reaches the middle corner (0,0) v3.
+  function cutSetup() {
+    const game = createTestGame();
+    placeSettlement(game, 0, 'v_0_0_0');
+    for (let i = 0; i < 5; i++) placeRoad(game, 0, `e_0_0_${i}`);
+    GameLogic.updateLongestRoad(game);
+    placeRoad(game, 1, 'e_0_1_4'); // ends at (0,0) v3 = (0,1) v5
+    game.currentPlayerIndex = 1;
+    game.turnPhase = 'main';
+    game.hasRolledThisTurn = true;
+    game.players[1].resources = { brick: 1, lumber: 1, wool: 1, grain: 1, ore: 0 };
+    return game;
+  }
+
+  logSubSection('5.2 Building a settlement that cuts a road recounts it');
+  {
+    const game = cutSetup();
+    assert(game.longestRoadPlayer === 0 && game.players[0].victoryPoints === 3, 'Player 0 holds Longest Road (3 VP)');
+    const r = GameLogic.placeSettlement(game, game.players[1].id, 'v_0_0_3');
+    assert(r.success, `Player 1 settles on the road's middle corner (${r.error ?? 'ok'})`);
+    assert(game.players[0].roadLength === 3, 'Player 0 road is recounted to 3');
+    assert(game.longestRoadPlayer === null, 'Longest Road is lost: nobody has 5 any more');
+    assert(game.players[0].hasLongestRoad === false && game.players[0].victoryPoints === 1, 'Player 0 loses the 2 VP');
+  }
+
+  logSubSection('5.3 A cut hands Longest Road to the one remaining leader');
+  {
+    const game = cutSetup();
+    placeSettlement(game, 2, 'v_0_-2_0');
+    for (let i = 0; i < 5; i++) placeRoad(game, 2, `e_0_-2_${i}`);
+    GameLogic.updateLongestRoad(game);
+    assert(game.longestRoadPlayer === 0, 'Tie at 5: the holder keeps it');
+    const before = game.players[2].victoryPoints;
+    const r = GameLogic.placeSettlement(game, game.players[1].id, 'v_0_0_3');
+    assert(r.success, 'Player 1 cuts Player 0');
+    assert(game.longestRoadPlayer === 2, 'Player 2 is now the only one at 5 and takes it');
+    assert(game.players[2].victoryPoints === before + 2, 'Player 2 gains the 2 VP');
+  }
+
+  logSubSection('5.4 A cut that leaves a tie gives it to nobody');
+  {
+    const game = cutSetup();
+    for (const [p, hex] of [[2, '0_-2'], [3, '0_2']]) {
+      placeSettlement(game, p, `v_${hex}_0`);
+      for (let i = 0; i < 5; i++) placeRoad(game, p, `e_${hex}_${i}`);
     }
+    GameLogic.updateLongestRoad(game);
+    GameLogic.placeSettlement(game, game.players[1].id, 'v_0_0_3');
+    assert(game.longestRoadPlayer === null, 'Two players tied at 5 after the cut: nobody holds it');
   }
 }
 
@@ -535,6 +620,7 @@ function runAllTests() {
     testComplexLongestRoad();
     testEdgeVertexEquivalence();
     testUserScenario();
+    testOfficialTrails();
   } catch (error) {
     log(`\nTest Error: ${error.message}`, 'red');
     console.error(error.stack);

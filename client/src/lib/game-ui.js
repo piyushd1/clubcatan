@@ -88,3 +88,94 @@ export function rollSummary(game, myIndex) {
   if (mine && game.turnPhase === 'roll') return { text: 'Roll to start your turn', total: null };
   return null;
 }
+
+/** Display names for the five resources, as the cards are labelled. */
+export const RESOURCE_LABELS = {
+  brick: 'Brick',
+  lumber: 'Wood',
+  wool: 'Sheep',
+  grain: 'Hay',
+  ore: 'Ore',
+};
+
+const label = (r) => RESOURCE_LABELS[r] ?? r;
+
+/**
+ * Toast for a roll the bank couldn't fully pay (F12). Official shortage
+ * rule: nobody gets a resource the bank can't cover for everyone, unless a
+ * single player is owed it, who takes what's left.
+ */
+export function bankShortageMessage(msg) {
+  const parts = (msg?.shortages ?? []).map((s) =>
+    s.paid > 0
+      ? `only ${s.paid} ${label(s.resource)} left, so that's all that was paid`
+      : `not enough ${label(s.resource)} for everyone, so nobody got any`
+  );
+  if (!parts.length) return null;
+  return `Bank ran short: ${parts.join('; ')}.`;
+}
+
+/**
+ * Why this table isn't an official Catan setup, or null when it is (F17).
+ * The base game is for 3-4 players and the 5-6 player board for 5-6. Other
+ * setups are allowed, just labelled.
+ */
+export function unofficialNote({ isExtended = false, playerCount = 0 } = {}) {
+  if (playerCount === 2) {
+    return 'Unofficial: Catan is made for 3 or more players. Two-player games use the same rules and run longer.';
+  }
+  if (isExtended && playerCount > 0 && playerCount < 5) {
+    return `Unofficial: the 5-6 player board with ${playerCount} player${playerCount === 1 ? '' : 's'}. There's more room, so games run longer.`;
+  }
+  return null;
+}
+
+/**
+ * The colour slot (0-5) to draw a player in. The server fixes each player's
+ * colour when they join the lobby and keeps it through the seat shuffle at
+ * start (U10); games saved before that fall back to the seat index.
+ */
+export function colorSeat(player, seatIndex) {
+  return Number.isInteger(player?.colorIndex) ? player.colorIndex : seatIndex;
+}
+
+/** "Turn order: Dax → Cora → You", from the gameStarted message (U10). */
+export function turnOrderMessage(turnOrder, myId) {
+  if (!Array.isArray(turnOrder) || turnOrder.length === 0) return null;
+  const names = [...turnOrder]
+    .sort((a, b) => (a.turnOrder ?? 0) - (b.turnOrder ?? 0))
+    .map((p) => (p.id === myId ? 'You' : p.name));
+  return `Turn order: ${names.join(' \u2192 ')}`;
+}
+
+const DEV_CARD_NAMES = {
+  knight: 'a Knight',
+  roadBuilding: 'Road Building',
+  yearOfPlenty: 'Year of Plenty',
+  monopoly: 'Monopoly',
+};
+
+/**
+ * Toast for a development card someone played (U34). Monopoly tells each
+ * victim what they lost; everyone else hears the total.
+ */
+export function devCardMessage(game, msg, myId) {
+  if (!msg?.cardType || msg.cardType === 'victoryPoint') return null;
+  const isMe = msg.playerId && msg.playerId === myId;
+  const who = isMe ? 'You' : (game?.players?.find((p) => p.id === msg.playerId)?.name ?? 'Someone');
+  const head = `${who} played ${DEV_CARD_NAMES[msg.cardType] ?? msg.cardType}`;
+  if (msg.cardType === 'monopoly' && msg.monopoly) {
+    const { resource, total, takenFrom = [] } = msg.monopoly;
+    const mine = takenFrom.find((t) => t.playerId === myId)?.amount ?? 0;
+    if (!isMe && mine > 0) return `${head}: took your ${mine} ${label(resource)}`;
+    return `${head}: took ${total} ${label(resource)}`;
+  }
+  if (msg.cardType === 'yearOfPlenty' && Array.isArray(msg.resources) && msg.resources.length === 2) {
+    const [a, b] = msg.resources;
+    return `${head}: took ${a === b ? `2 ${label(a)}` : `${label(a)} and ${label(b)}`}`;
+  }
+  if (msg.cardType === 'roadBuilding' && Number.isInteger(msg.freeRoads)) {
+    return `${head}: ${msg.freeRoads} free road${msg.freeRoads === 1 ? '' : 's'}`;
+  }
+  return head;
+}

@@ -1,0 +1,937 @@
+[
+  {
+    "id": "F02",
+    "severity": "critical",
+    "originalSeverity": "critical",
+    "status": "CONFIRMED",
+    "title": "The PWA has no Special Building Phase UI, so any 5-6 player game with SBP on freezes after the first End Turn",
+    "location": "client/src/pages/Board.jsx:87,158,193,350-352,531,555,594-602,750,1216; client/src/components/landing/CreateExpeditionForm.jsx:45-54; shared/gameLogic.js:2053-2062,2077-2109; party/server.js:604-623; client/src/stores/gameStore.js:110-113; playtest/lib/runner.js:322-331",
+    "detail": "With SBP on and more than 4 players, endTurn sets turnPhase='specialBuild' and leaves currentPlayerIndex on the ender. Only endSpecialBuild from the seat at specialBuildIndex moves things on, and nothing in client/src sends it. The legacy handler was removed in commit 3f97061 and never rebuilt in Board.jsx. The ender sees 'Your move' with no Roll or End Turn button (those need 'roll'/'main'), and board taps produce ghost builds rejected with 'Cannot build now'. The SBP seat has isMyTurn=false, so board taps, trade and dev-card panels are disabled and it sees '<name> is planning'. gameStore ignores SBP events. No server handler can skip a slot, and the stuck state is persisted, so the room stays frozen until the 7-day TTL. The create form still offers the toggle. The harness cannot see this because its bots send endSpecialBuild directly, and verification checklist row X3 (docs/verification/2026-11-phase-0.md:81) is still blank.",
+    "evidence": "`grep -rn endSpecialBuild client/src` returns 0 matches; `git log -S endSpecialBuild -- client` points to 3f97061. /tmp/playtest-5p-extended-sbp-on/repro-sbp-client-deadlock.mjs sends every PWA-sendable message from all 5 seats during SBP (rollDice, endTurn, playDevCard, bankTrade, proposeTrade, cancelTrade, respondToTrade, discardCards, moveRobber, yearOfPlentyPick) and prints `state unchanged after all client-sendable actions: true [\"specialBuild\",0,1]`. /tmp/cc-ux-playtest/sbp-stuck.mjs (local server): `UI shows Roll button for current player? false`, `UI shows End Turn button for current player? false`, `current rollDice -> Cannot roll now`, `special builder endTurn -> Not your turn`, `special builder endSpecialBuild (no UI exists for this) -> {\"ok\":true}`. /tmp/playtest-6p-extended-sbp-on/repro-ui-sbp-stuck.mjs and /tmp/playtest-6p-extended-sbp-off/sbp-gate.mjs confirm the same at 6p.",
+    "reportedBy": [
+      "play:5p-extended-sbp-on",
+      "play:6p-extended-sbp-on",
+      "play:6p-extended-sbp-off",
+      "review:client-ux"
+    ],
+    "verification": [
+      {
+        "verdict": "CONFIRMED",
+        "severity": "critical",
+        "reasoning": "I set out to refute this and couldn't. I reproduced it from scratch against the local server, and the code backs up every part of the claim.\n\nEngine and server:\n- In a 5+ player extended game with SBP on, `endTurn` sets `turnPhase='specialBuild'` and `specialBuildingPhase=true`, and it leaves `currentPlayerIndex` on the player who ended the turn (shared/gameLogic.js:2053-2062).\n- Only `endSpecialBuild`, sent from the seat at `specialBuildIndex`, moves the game on (gameLogic.js:2077-2109).\n- The server has no skip, timeout or host-override handler. The full handler list in party/server.js has none, and `onAlarm` only does the 7-day TTL cleanup (server.js:48-78).\n- The state is persisted after `endTurn` (server.js:598).\n\nClient:\n- `grep -rn endSpecialBuild client/src` finds nothing. The last client sender was a `socket.emit('endSpecialBuild')` in the legacy components that commit 3f97061 deleted.\n- `isMyTurn` is just `players[currentIndex].id === playerId` (Board.jsx:87).\n- The Roll button needs `turnPhase==='roll'` and End Turn needs `'main'` (Board.jsx:594-602). The player who ended the turn gets status \"Your move\" (Board.jsx:555) with neither button.\n- Board taps are only blocked "
+      },
+      {
+        "verdict": "CONFIRMED",
+        "severity": "critical",
+        "reasoning": "I tried to refute this as a harness artifact or as intended behaviour, and neither holds.\n\nWhat the code shows:\n- **Engine** (shared/gameLogic.js:2053-2062): when the game is extended, has more than 4 players and SBP is on, endTurn sets turnPhase='specialBuild' and specialBuildIndex=ender+1. It returns without moving currentPlayerIndex.\n- **Only exit** (gameLogic.js:2077-2109): endSpecialBuild is the only function that leaves this state, and it only accepts the seat at specialBuildIndex (line 2087).\n- **Server** (party/server.js:604-623) exposes endSpecialBuild. endTurn persists the SBP state (server.js:598). onClose (server.js:86-96) only broadcasts a disconnect notice. No handler skips a seat or times one out.\n- **Client never sends it**: `grep -rni special client/src` finds only the create-form toggle (CreateExpeditionForm.jsx:46-54), the Lobby \"Special build On/Off\" row, App.jsx passing the flag to createGame, and gameStore.js:110-112, which ignores the three SBP events. Every client.call() in client/src is one of 20 literal message types, and endSpecialBuild is not one of them. The only other send path is the generic wrapper in partykit-client.js:96/109.\n- **Legacy removal**: "
+      }
+    ]
+  },
+  {
+    "id": "F03",
+    "severity": "critical",
+    "originalSeverity": "critical",
+    "status": "CONFIRMED",
+    "title": "After a phone sleep or app switch the socket reconnects unbound: the board freezes and every action fails with 'Not in a game'",
+    "location": "client/src/App.jsx:106-113; client/src/hooks/useRoom.js:24-35; client/node_modules/partysocket/dist/ws.js:389-394; party/server.js:124-134,198-221",
+    "detail": "partysocket auto-reconnects the same instance and fires 'open' again. App.jsx dedupes the reconnect call on `${roomCode}:${playerId}`, which is unchanged, so `reconnect` is never re-sent. The new server connection has no state, so broadcastGameState skips it and requirePlayer rejects every action. Common trigger: host switches to WhatsApp to paste the invite, comes back, and the lobby never shows friends joining; Start fails. Spectators are hit too. Only a full reload recovers and the UI gives no hint. Queued offline taps are also flushed before any re-bind.",
+    "evidence": "/tmp/cc-ux-playtest/reconnect-dedupe.mjs: `open #2: dedupe key unchanged -> reconnect SKIPPED (App.jsx:112)`, `phone action after wake -> {\"ok\":false,\"error\":\"Not in a game\"}`, `gameState frames received by phone after reconnect: 0`. /tmp/cc-ux-playtest/reconnect-lobby.mjs: `frames the host received after friend joined: [\"playerJoined\"]`, `host taps Start -> {\"ok\":false,\"error\":\"Not in a game\"}`.",
+    "reportedBy": [
+      "review:client-ux"
+    ],
+    "verification": [
+      {
+        "verdict": "CONFIRMED",
+        "severity": "critical",
+        "reasoning": "I tried to refute this and couldn't. I rebuilt the repro from scratch without using the finder's scripts. It drives the real built PWA (client/dist, served by the running wrangler dev; the bundle was built after App.jsx's last change and contains the same dedupe code) in headless Chromium. I killed the page's underlying WebSocket and let partysocket reconnect on its own.\n\nCode path, checked line by line:\n1. useRoom creates one PartySocket per roomCode (client/src/hooks/useRoom.js:24-35). A reconnect changes `status` from closed back to open, but `client` stays the same object.\n2. The App.jsx effect runs again, builds the same key `${client.roomCode}:${playerId}` (or `:spectator`) and returns early at App.jsx:112. Nothing resets reconnectKeyRef on close; the only reset is in handleLeave at App.jsx:238.\n3. On the server, onConnect does nothing (party/server.js:81-84). The new socket has no conn.state, so broadcastGameState sends it nothing (server.js:203-211) and requirePlayer rejects it with 'Not in a game' (server.js:214-221). All 19 game-action handlers go through requirePlayer.\n4. partysocket sends its queued messages before it fires 'open' (ws.js:389-394). So queued taps go out "
+      },
+      {
+        "verdict": "CONFIRMED",
+        "severity": "high",
+        "reasoning": "I tried to refute this as a harness artifact and could not. The original repro called `sock.reconnect()`. To rule that out I sent the client's real wrapper (client/src/lib/partykit-client.js, shimmed only for `import.meta.env` and the bare import) through a TCP proxy bound to 127.0.0.1, then cut the TCP pipes. That is a real network drop, and partysocket's own auto-reconnect handled it. The bug reproduced.\n\nWhy it happens, from the code:\n1. useRoom (client/src/hooks/useRoom.js:24-35) only creates a new client when `roomCode` changes. On a drop, partysocket reconnects the same instance (ws.js:409-412: `_handleClose` calls `_connect`). Status goes 'closed' and then 'open' on the same `client` object.\n2. The App.jsx effect (106-113) re-runs on the status change. It builds `${client.roomCode}:${playerId}`, which equals `reconnectKeyRef.current`, so it returns early. The ref is only reset in handleLeave (App.jsx:238).\n3. On the server, a new WebSocket's attachment starts as `__user: null` (node_modules/partyserver/dist/index.js:244-250), so `conn.state` has no role. broadcastGameState (party/server.js:198-211) sends nothing to unbound connections, and requirePlayer (213-220) returns 'No"
+      }
+    ]
+  },
+  {
+    "id": "F04",
+    "severity": "critical",
+    "originalSeverity": "critical",
+    "status": "CONFIRMED",
+    "title": "One tap on the back arrow abandons the seat for good: the server keeps a ghost seat and the game stalls on its turn",
+    "location": "client/src/pages/Board.jsx:323,727-737; client/src/pages/Lobby.jsx:34-41; client/src/App.jsx:235-242; party/server.js:245-660",
+    "detail": "The Board back arrow, Settings > 'Leave expedition' and the Lobby back arrow call onLeave with no confirmation. handleLeave only closes the socket and wipes localStorage; the server has no leave, kick or skip handler, so the seat stays in game.players. Leaving in the lobby and rejoining creates a duplicate seat that gets dealt in, and setup waits on the ghost forever. Leaving mid-game loses the playerId, and joinGame then returns already_started, so nobody can play that seat. There is no way to reclaim a seat from another device.",
+    "evidence": "/tmp/cc-ux-playtest/leave-ghost-seat.mjs: `lobby seats after Bob leaves + rejoins: Host, Bob, Bob`, `setup order: Host -> Bob -> Bob`, `joinGame after start -> {\"ok\":false,\"error\":\"already_started: Game already started\"}`, `leaveGame: Unknown message type | kickPlayer: Unknown message type | skipTurn: Unknown message type`.",
+    "reportedBy": [
+      "review:client-ux"
+    ],
+    "verification": [
+      {
+        "verdict": "CONFIRMED",
+        "severity": "critical",
+        "reasoning": "I reproduced this from scratch with my own WebSocket script against the local server. The code agrees on every point.\n\nClient:\n- The Board back arrow (client/src/pages/Board.jsx:323), Settings > 'Leave expedition' (Board.jsx:733) and the Lobby back arrow (client/src/pages/Lobby.jsx:34-37) all call onLeave directly. None of them asks for confirmation.\n- handleLeave (client/src/App.jsx:235-242) only clears the cache, calls leaveRoom (client/src/hooks/useRoom.js:60-64, which just runs closeRoom()) and calls saveSession(null), which deletes the localStorage session holding the playerId.\n- recentRooms in client/src/lib/cache.js stores only {code, joinedAt, host}, so the playerId cannot be recovered on the client.\n\nServer:\n- HANDLERS (party/server.js:245-660) has no leave, kick, remove or skip handler.\n- onClose (server.js:86-96) only broadcasts playerDisconnected and never removes the seat.\n- joinGame always creates a new UUID seat (server.js:272). addPlayer (shared/gameLogic.js:902-932) does not check for duplicate names and rejects any join once phase is not 'waiting'.\n- Every turn action requires the current player's own playerId, so nobody can act for the ghost seat.\n- There is no t"
+      },
+      {
+        "verdict": "CONFIRMED",
+        "severity": "critical",
+        "reasoning": "I tried to refute this as a harness artifact or as intended behaviour, and neither holds.\n\nNot a harness artifact. The real client does what the bot simulated. handleLeave (client/src/App.jsx:235-242) calls clearActiveGame and leaveRoom (closeRoom only, client/src/hooks/useRoom.js:60-64), then saveSession(null), which runs localStorage.removeItem (App.jsx:29-33) and wipes the only copy of playerId. recentRooms keeps only {code, host, joinedAt} (client/src/lib/cache.js:67-70), so no playerId can be recovered. When the user returns, there is no session.playerId, so the reconnect effect returns early (App.jsx:107) and the only route left is handleJoin, which calls joinGame (App.jsx:170-187).\n\nNo confirmation step. Board.jsx:323 (back arrow, onClick={onLeave}), Board.jsx:733 (Settings 'Leave expedition', which calls onLeave() directly) and Lobby.jsx:34-37 (back arrow) all call onLeave with no dialog. There are no confirm calls in those files.\n\nServer side. onClose (party/server.js:86-96) only broadcasts playerDisconnected. HANDLERS (server.js:245-660) has no leave, kick, skip or remove handler. joinGame always mints a new UUID seat (server.js:272-273), and addPlayer does not check for "
+      }
+    ]
+  },
+  {
+    "id": "F01",
+    "severity": "high",
+    "originalSeverity": "critical",
+    "status": "CONFIRMED",
+    "title": "Any player or spectator can take over another seat: player UUIDs are broadcast in every view and are the only reconnect credential",
+    "location": "party/server.js:313-328 (reconnect); shared/gameLogic.js:2480-2493 (getPlayerView spreads ...p incl. id); party/server.js:636 (getPlayersOnHex returns ids); party/server.js:372,440,455,469,499,541,556 (broadcasts carry playerId)",
+    "detail": "reconnect() only checks that the playerId exists, then binds the caller's socket to that seat and unbinds the real owner (setState(null)). getPlayerView copies each player with `...p`, so every player's id reaches every player and spectator, and many broadcasts also carry the actor's playerId. Anyone with the room code can read a rival's id, reconnect as them, see their hidden hand and dev cards, and act for them (end their turn, accept hand-draining trades). The real owner then gets 'Not in a game'. This defeats the hand-masking invariant the harness checks (invariants.js:97-102).",
+    "evidence": "/tmp/playtest-rules/09.out: `ids visible in A's gameState: [{\"name\":\"C\",\"id\":\"9eb373af-...\"},...]`, `spy reconnect as C -> true | spy sees resources {\"brick\":1,\"lumber\":2,...}`, `real C socket now -> {\"ok\":false,\"error\":\"Not in a game\"}`, `spy ends C's turn -> {\"ok\":true,...}`, `spectator view exposes ids: 9eb373af,f0423f9c,6fce52c0`. /tmp/playtest-3p-standard-mixed/ws_seat_hijack.mjs: `spectator reconnect as Bea -> true myIndex= 0 Bea.resources now = {\"brick\":0,...} (unmasked object)`, `real Bea socket after hijack, respondToTrade -> {\"ok\":false,\"error\":\"Not in a game\"}`. Also reproduced by /tmp/playtest-4p-standard-competitive/repro_seat_hijack.mjs (room PTHJUX).",
+    "reportedBy": [
+      "play:3p-standard-mixed",
+      "play:4p-standard-competitive",
+      "audit:rules"
+    ],
+    "verification": [
+      {
+        "verdict": "CONFIRMED",
+        "severity": "high",
+        "reasoning": "Reproduced from scratch against the local server, and the code confirms it. reconnect (party/server.js:313-328) only checks that playerId exists in game.players. It unbinds any other socket holding that seat (other.setState(null)) and binds the caller. validate.js:141 only shape-checks the id, and party/ and shared/ have no token or secret. getPlayerView (shared/gameLogic.js:2488-2489) copies each player with `...p`, so every player id reaches every player and spectator, while only resources, dev cards and hidden VP are masked. Result: anyone with the room code, including a socket that never joined, can read a rival's id from the spectator view, see their hidden hand and act for them. The real owner's open socket then gets 'Not in a game', and the client only reconnects when a socket opens (client/src/App.jsx:95-127), so the owner stays locked out until a reload. Severity lowered from critical to high under the given rubric: no state corruption, crash or stuck game. Every hijacked action still goes through the rules engine, and the owner can reclaim the seat by reloading (seen in the repro). Exploiting it takes deliberate dev-tools or script use by someone who already has the room "
+      },
+      {
+        "verdict": "CONFIRMED",
+        "severity": "high",
+        "reasoning": "I tried to refute this as a harness artifact or as intended behaviour. Neither holds.\n\nThe code shows the problem directly:\n- `reconnect` at party/server.js:313-328 only checks that `game.players` contains the given `playerId`. It then unbinds every other socket holding that id (`other.setState(null)`) and binds the caller. Nothing else is checked: no secret, and no check of the caller's current role.\n- `getPlayerView` at shared/gameLogic.js:2480-2493 builds each player with `...p` and never removes `id`. Every player's UUID therefore reaches every other player and every spectator; `hostId` is a UUID too.\n- `validate.js:141` only checks the shape of `playerId`.\n\nMy own repro uses a fresh room against local wrangler dev. A spectator read the ids from its own masked view, reconnected as the current player, and saw that player's unmasked hand as an object instead of a count. It then placed that player's setup settlement, which the server accepted and the other seats saw. After that, the real owner's socket got 'Not in a game' and stopped receiving gameState: `broadcastGameState` (server.js:202-210) skips unbound sockets, so their board silently froze.\n\nThis is not a bot artifact. The "
+      }
+    ]
+  },
+  {
+    "id": "F05",
+    "severity": "high",
+    "originalSeverity": "high",
+    "status": "CONFIRMED",
+    "title": "Longest Road over-counts forks and spurs, so the card and its 2 VP go to roads whose real trail is shorter; it changed winners in real games",
+    "location": "shared/gameLogic.js:2203-2257 (calculateRoadLength; dfs at 2223-2254 expands from BOTH endpoints of each edge, line ~2235), called from updateLongestRoad at 2286",
+    "detail": "The DFS tracks visited edges only and never records which vertex it entered through, so at a junction it doubles back into a sibling branch. That counts a walk, not a simple trail. A 3-arm star scores 3 (true 2) and a 4-road line with a 1-road spur scores 5, enough for Longest Road. Effects: early awards, challengers with genuinely longer roads denied, and 2 VP deciding games. Tests at tests/test-longest-road-rigorous.js:311 and :334 assert `>=`, so they cannot catch this. A candidate fix (continue only from the far end of the edge you arrived through) matches an independent oracle on 24000 snapshots.",
+    "evidence": "/tmp/playtest-4p-standard-all-styles/longest-road-branch.mjs: `3-road star (true longest = 2): engine roadLength=3`; `Y legs 2+2+1 (true 4): engine roadLength=5, hasLongestRoad=true, VP=2`. Replay of run-2026-11-30T05-54-51-k1yf: game #2 `#198 Bea road: engine=[1,3,5,1] true=[1,3,3,1] engineHolder=Bea`, Bea won with 10 VP whose real total was 8; game #3 Ada should have won at #377 but Bea won at #385 via an illegitimate LR. 3p replay run-2026-11-30T05-54-46-hki8: Ada got LR at n114 instead of n199. Sims: 4p 300 games `WINS that needed an illegitimate Longest Road: 50/300`, engine length wrong in 99% of games; 6p SBP-off `wins that depended on a wrongly-held LR: 20` of 150. verify-patch.mjs: `bulk: 24000 player snapshots, patched!=oracle in 0`.",
+    "reportedBy": [
+      "play:3p-standard-mixed",
+      "play:4p-standard-all-styles",
+      "play:6p-extended-sbp-off",
+      "audit:rules"
+    ],
+    "verification": [
+      {
+        "verdict": "CONFIRMED",
+        "severity": "high",
+        "reasoning": "I reproduced this from scratch. I used my own oracle, a vertex-based trail search that shares no code with the engine's DFS, and I did not reuse the finding's scripts.\n\nWhy it happens (shared/gameLogic.js:2223-2250): dfs(edgeKey) remembers which edges it has used. It never remembers which vertex it came in through. At line 2233 it gets both endpoints of the current edge, and the loop at 2235 expands from each of them. So after arriving at edge B from edge A through junction C, it expands from C again and moves into a third road at C. That counts a walk with backtracking at a fork, not a single continuous road.\n\nThe engine only ever over-counts:\n- At a fork, a walk can take the spur and come back, so it scores higher than any real trail.\n- It can never score lower, because every real trail is also one of the walks it tries.\n- That matches the random run below, where every mismatch was an over-count.\n\nRules impact:\n- `updateLongestRoad` (2286-2354) uses `player.roadLength` both for the 5-road minimum (2298) and for picking the holder (2311-2341).\n- So a network whose real longest road is 4 can claim Longest Road and its 2 VP.\n- A genuine 5-road challenger is then treated as a tie, an"
+      },
+      {
+        "verdict": "CONFIRMED",
+        "severity": "high",
+        "reasoning": "The bug is real and I reproduced it myself. It comes from the engine, not from the bots or harness.\n\nCode (shared/gameLogic.js:2223-2250): `dfs(edgeKey, length)` marks edges as visited and then, at lines 2233-2246, loops over BOTH vertices from `getEdgeVertices` of the current edge. That includes the vertex it just came in through. Say you go A to B through shared vertex v. Inside dfs(B), the loop at v finds a third road C (not yet visited) and recurses into it. So it counts A, B, C as one road, which is a walk that turns back at a junction, not one continuous route. Nothing records which end of the edge it arrived at. The doc comment at 2195-2199 only promises \"each road segment only counts once per path\". That stops reuse of a road but not this doubling back, so the comment does not make this intended behaviour.\n\nLens check, bot artifact or intended?\n1. Not a harness artifact. My second script, /tmp/playtest-verify-F05/legal.mjs, builds the roads only through the public `placeRoad` API with normal connectivity and cost checks. It starts from one settlement at v_0_0_0 and builds a 2+2+1 Y shape, which any human player could build. On the 5th road the engine awards Longest Road (+2"
+      }
+    ]
+  },
+  {
+    "id": "F06",
+    "severity": "high",
+    "originalSeverity": "high",
+    "status": "CONFIRMED",
+    "title": "A settlement that cuts an opponent's road never recalculates Longest Road, so the holder keeps the card, a stale length and +2 VP and can win on them",
+    "location": "shared/gameLogic.js:1309-1355 (placeSettlement calls only checkWinner at 1352); gameLogic.js:1567 (only updateLongestRoad caller, placeRoad); party/server.js:434-445 (no maybeBroadcastAchievement on settlements); tests/test-longest-road-rigorous.js:65-69,250,407; playtest invariants.js:154-156",
+    "detail": "Under official rules a settlement on an open vertex in an opponent's road breaks it and Longest Road is recounted immediately. calculateRoadLength already treats opponent buildings as breaks, but updateLongestRoad only runs from placeRoad. After a cut, the old holder keeps hasLongestRoad, the 2 VP and a stale roadLength until anyone next places a road; they can reach 10 VP and win on points they no longer have. The delayed recount then transfers the card on whoever's road comes next, feeding F07. No achievementChanged is sent. Unit tests hide this by writing settlements into state and calling updateLongestRoad by hand, and the harness invariant trusts the cached roadLength. Bots rarely cut roads, so human games will hit it more often. Fixing this alone makes F07 more frequent, so both should land together.",
+    "evidence": "/tmp/playtest-2p-standard-duel/repro-lr-settlement-cut.mjs: `after cut (engine): Ada vp=9 roadLen=5 LR=true` vs `recomputed: Ada vp=7 roadLen=3 LR=false | Bob LR=true`, then `Ada upgradeToCity -> phase=finished winner=A Ada vp=10`. /tmp/playtest-4p-standard-chaos repro-rules.out A2: `P0 upgradeToCity -> phase=finished winner=P0 finalVP=10 (correct would be 8, no win)`. Seen in real harness games: 3p-standard-mixed #1 n=326 `Bea settles v_0_2_5: cuts Ada 8->7`, 6p-extended-sbp-off #1 n=279 `Eve settles v_1_-2_0: cuts Fay 9->8` (stale length). 4p sim-300: `STALE after settlement: 3 events in 2 games`; 6p SBP-off sim: 5/150 games. `grep -n updateLongestRoad shared/gameLogic.js` -> only :1567 and :2286.",
+    "reportedBy": [
+      "play:2p-standard-duel",
+      "play:3p-standard-mixed",
+      "play:4p-standard-all-styles",
+      "play:4p-standard-chaos",
+      "play:4p-standard-competitive",
+      "play:6p-extended-sbp-off",
+      "audit:rules"
+    ],
+    "verification": [
+      {
+        "verdict": "CONFIRMED",
+        "severity": "high",
+        "reasoning": "I reproduced this from scratch, using only the engine's public functions for every move that matters. The code backs it up. placeSettlement (shared/gameLogic.js:1309-1355) places the building, adds 1 VP and calls only checkWinner at :1352. It never calls updateLongestRoad. Searching party/, shared/ and client/src turns up only one caller of updateLongestRoad: placeRoad at :1567. The function is defined at :2286, and calculateRoadLength (:2203) is only reached through it. calculateRoadLength does treat an opponent's building as a break (:2237 via hasOpponentBuildingAtVertex :2260), but that only matters when something triggers a recount.\n\nOn the server, the placeSettlement handler (party/server.js:434-445) calls GameLogic.placeSettlement, broadcasts settlementPlaced and gameState, and has no maybeBroadcastAchievement. The road handler does have one (:451, :456). Nothing in endTurn or anywhere else recounts either, so the stale card and VP stay until someone next places a road.\n\nThe test helper at tests/test-longest-road-rigorous.js:65-69 writes settlements straight into state, and each test then calls GameLogic.updateLongestRoad by hand (:182, :193, :223, :243 ...). That is why the "
+      },
+      {
+        "verdict": "CONFIRMED",
+        "severity": "high",
+        "reasoning": "I tried to show this was a harness artifact or intended behaviour and could not. It is a real engine bug.\n\n1. The code is unambiguous. `placeSettlement` (shared/gameLogic.js:1309-1355) places the building, adds 1 VP and calls only `checkWinner` (:1352). In shared/, party/ and client/src, the only call to `updateLongestRoad` is at :1567 inside `placeRoad`. `upgradeToCity` (:1579-1622) and `getPlayerView` (:2465) don't recount either. `calculateRoadLength` (:2203-2257, break check at :2237) does treat opponent buildings as breaks, so the engine knows the rule but never re-applies it after a settlement. The server's `placeSettlement` handler (party/server.js:434-445) only calls `GameLogic.placeSettlement`, broadcasts `settlementPlaced` and persists. Unlike `placeRoad` (:451, :456), it never calls `maybeBroadcastAchievement`.\n\n2. It is not intended. Nothing in the docs or comments mentions it as a house rule or known limitation. tests/test-longest-road-rigorous.js:65-69, :250 and :407-413 (test \"2.8 Longest Road Lost When Cut Below 5\") and tests/test-edge-cases.js:155-157 all write the settlement straight into `game.vertices` and then call `GameLogic.updateLongestRoad` by hand. So the "
+      }
+    ]
+  },
+  {
+    "id": "F07",
+    "severity": "high",
+    "originalSeverity": "high",
+    "status": "CONFIRMED",
+    "title": "checkWinner crowns any player at 10+ VP regardless of whose turn it is (SBP builds, SBP VP-card buys, Longest Road transfers)",
+    "location": "shared/gameLogic.js:2432-2449 (checkWinner scans every seat in seat order); call sites 1352,1614,1658,2305,2343,2353,2409,2419; canPlayerBuildNow 2119-2134",
+    "detail": "Official rule: you only win with 10 VP during your own turn (including in the 5-6 extension SBP). checkWinner ends the game for the first seat it finds with 10+, active or not. Paths: (a) an SBP builder reaches 10 with a settlement, city or road; (b) a VP card bought in SBP wins instantly; (c) the active player's road recompute (often after a stale cut, F06) hands Longest Road to a third player who wins on the spot. The game ends with turnPhase still 'specialBuild'. It also favours seats right after the current player. With SBP on this is routine; with SBP off it was 0 in 150 sims. The harness has no win-timing check.",
+    "evidence": "Live server run-2026-11-30T06-01-36-7i4a game #5 (PT4917): n=989 Eve endTurn, n=990 Fay endSpecialBuild, n=991 Bea placeRoad -> winner=Bea (11 VP) during Eve's turn, no harness finding. /tmp/playtest-rules/03-win-off-turn.mjs: `P3 city in SBP -> phase finished winner p3 turn belongs to p0`; `P2 buys dev card in SBP -> card: 'victoryPoint' -> phase finished winner p2`. /tmp/playtest-4p-standard-competitive repro_rules.mjs R3: `LR holder = 1 phase = finished winner = Bea currentPlayer = Cal`. /tmp/playtest-2p-standard-duel/repro-lr-win-on-opponent-turn.mjs: `current=Ada phase=finished winner=B`. Sims: 5p `games won during SBP (off-turn): 27/60` and `20/60`; 6p `offTurnWins 28/60`; 6p SBP-on lineup `off-turn wins: 36` of 150 vs SBP off 0.",
+    "reportedBy": [
+      "play:2p-standard-duel",
+      "play:3p-standard-mixed",
+      "play:4p-standard-chaos",
+      "play:4p-standard-competitive",
+      "play:5p-extended-sbp-on",
+      "play:6p-extended-sbp-on",
+      "play:6p-extended-sbp-off",
+      "audit:rules"
+    ],
+    "verification": [
+      {
+        "verdict": "CONFIRMED",
+        "severity": "high",
+        "reasoning": "I reproduced all three paths with a new script that calls the real engine. The code supports the claim directly.\n\n**The code:**\n- `checkWinner` (shared/gameLogic.js:2432-2449) loops over every entry in `game.players`. It sets `phase='finished'` and `winner` for the first one with `victoryPoints + hiddenVictoryPoints >= 10`. It never looks at `currentPlayerIndex`, `turnPhase` or `specialBuildingPhase`.\n- `canPlayerBuildNow` (2119-2134) lets the Special Building Phase player build. That covers `placeSettlement` (1321), `upgradeToCity` (1590) and `buyDevCard` (1637), and each of these then calls `checkWinner` (1352, 1614, 1658). `placeRoad` calls `updateLongestRoad` (1567), which can call `checkWinner` (2305/2343/2353) for whoever gains Longest Road, whoever's turn it is.\n- party/server.js only forwards these calls to the engine (lines 453, 467, 484). It has no winner or turn check of its own: grepping it for \"winner\" or \"finished\" finds nothing.\n\n**Repro output** (`/tmp/playtest-verify-F07/repro.mjs`):\n- **(a)** 5 players, extended board, Special Building on. u0 ends the turn, then u1 (9 VP) upgrades to a city during Special Building. Result: `phase finished, winner u1, turnOwner u0,"
+      },
+      {
+        "verdict": "CONFIRMED",
+        "severity": "high",
+        "reasoning": "I tried to refute this as either a harness artifact or intended behaviour, and it holds up as neither.\n\n1. **The code.** `checkWinner` (shared/gameLogic.js:2432-2449) loops over `game.players` in seat order. It ends the game for the first seat with `victoryPoints + hiddenVictoryPoints >= 10`. It never reads `currentPlayerIndex`, `turnPhase` or `specialBuildingPhase`. `canPlayerBuildNow` (2119-2134) lets the current special-build player build or buy outside their own turn, and every VP-changing path then calls `checkWinner`:\n   - settlement: 1352\n   - city: 1614\n   - VP dev card: 1658\n   - Longest Road: 2305/2343/2353\n   - Largest Army: 2409/2419\n   \n   The server has no win handling of its own: party/server.js:29 imports the engine and calls `GameLogic.placeRoad`, `upgradeToCity` and `buyDevCard` directly at 453, 467 and 484. So there is no harness-only path.\n\n2. **Intended or not.** Nothing in the repo shows a deliberate house rule:\n   - No doc or plan mentions win timing.\n   - No test asserts an off-turn win. tests/test-full-game.js:748-775 only forces player 0's own-turn win.\n   - The doc comment just says \"Check if any player has won\".\n\n3. **The official rules.** Both rulebooks"
+      }
+    ]
+  },
+  {
+    "id": "F08",
+    "severity": "high",
+    "originalSeverity": "high",
+    "status": "CONFIRMED",
+    "title": "A failed trade accept clears tradeOffer only in server memory with no save or broadcast, leaving every client on a dead offer (and storage can resurrect it)",
+    "location": "shared/gameLogic.js:1949-1956 (respondToTrade sets tradeOffer=null then returns success:false); party/server.js:548-562 (persist/broadcast only on success); party/server.js:37,54-56 (reload from storage on wake); client/src/pages/Board.jsx:156-179,265-272,406-414,750,928-948,973-985,1067-1102",
+    "detail": "The proposer can still build or bank-trade while their offer is open (no tradeOffer check in canPlayerBuildNow, bankTrade or the client). If they spend the offered cards, the next accept nulls game.tradeOffer and returns 'Offer no longer valid'. The server neither persists nor broadcasts on failure. Every client keeps the offer: responders' full-screen IncomingTradeModal cannot be dismissed (Accept/Decline fail with 'No trade offer'), the proposer's 'Your offer is on the table' panel stays, Cancel fails, and they cannot propose a new trade. It clears only on the next unrelated successful action. If the Durable Object is evicted first, onStart reloads the stale offer from storage. The harness never reaches it because the runner settles every offer immediately.",
+    "evidence": "/tmp/playtest-rules/10.out (local server): `victim accepts -> {\"ok\":false,\"error\":\"Offer no longer valid\"} | gameState pushes since: 0,0,0`, `victim/offerer/third still render tradeOffer: true true true`, `offerer presses Cancel -> No trade offer`, `server in-memory tradeOffer: null`, after 90 s idle `tradeOffer = {\"from\":0,\"offer\":{\"brick\":2},...}` (back from storage). /tmp/playtest-4p-standard-chaos/live-trade-desync.mjs: broadcasts after failed accept `Ran1:0 Ran2:0 Ran3:0 Ran4:0`, all clients `OPEN`. Also reproduced by /tmp/playtest-2p-standard-duel/repro-stale-trade-desync.mjs, /tmp/playtest-3p-standard-mixed/ws_trade_desync.mjs and /tmp/cc-ux-playtest/trade-stale-offer.mjs (`modal still rendered? true`).",
+    "reportedBy": [
+      "play:2p-standard-duel",
+      "play:3p-standard-mixed",
+      "play:4p-standard-chaos",
+      "audit:rules",
+      "review:client-ux"
+    ],
+    "verification": [
+      {
+        "verdict": "CONFIRMED",
+        "severity": "high",
+        "reasoning": "I reproduced this from scratch with my own WebSocket script against the local server (3 players, fresh random room codes). I could not refute any part of it, and the code shows the same thing.\n\nHow it happens:\n- **Engine mutates on a failure path.** At shared/gameLogic.js:1951-1955, respondToTrade re-checks what the offerer still holds. If the offer is no longer covered, it sets `game.tradeOffer = null` and then returns `{success:false, error:'Offer no longer valid'}`.\n- **Server only saves and broadcasts on success.** party/server.js:548-562 calls `persist()` and `broadcastGameState()` only when `result.success` is true. No generic dispatch step saves or broadcasts either: onMessage (server.js:101-119) just calls the handler.\n- **Storage reload brings it back.** On wake, onStart (server.js:54-56) reloads `game` from `ctx.storage`, and the room runs with `hibernate: true` (line 37).\n- **Nothing stops the offerer spending the offered cards.** canPlayerBuildNow (gameLogic.js:2119-2134) and bankTrade (1835-1877) never look at tradeOffer.\n- **The client keys everything off the broadcast tradeOffer.**\n  - shouldShowTradeDialog/IncomingTradeModal (Board.jsx:406-414, 973-1001) draws a ful"
+      },
+      {
+        "verdict": "CONFIRMED",
+        "severity": "high",
+        "reasoning": "I tried to refute this as either a harness artifact or intended behaviour. Neither holds.\n\n1. It is not a harness artifact. My own repro sends exactly what the real UI sends: propose a trade, bank-trade the same cards, then the opponent presses Accept. Nothing in the UI blocks that sequence:\n   - The bank-trade controls in TradePanel only check `tradable` (client/src/pages/Board.jsx ~756-875). They ignore `myOffer`.\n   - bankTrade (shared/gameLogic.js:1835-1879) and canPlayerBuildNow (2119-2133) never look at game.tradeOffer.\n   - The responder's Accept button is enabled because canAccept only checks the responder's own hand (Board.jsx:973-976).\n\n2. It is only partly intended behaviour. Clearing the offer is intended: the comment at gameLogic.js:1949-1950, plan doc docs/plans/2026-11-26-phase-0-hosting-and-hygiene.md:112, and the unit test tests/test-server-authority.js:374-388 (`stale offer cleared`). That test only checks the engine. The server handler (party/server.js:548-562) persists and broadcasts only when `result.success` is true. So the clear happens in memory only, and nothing tells the clients.\n\n3. The client cannot fix itself:\n   - gameStore ignores trade events and wai"
+      }
+    ]
+  },
+  {
+    "id": "F09",
+    "severity": "high",
+    "originalSeverity": "high",
+    "status": "CONFIRMED",
+    "title": "Roads can be built through an opponent's settlement or city",
+    "location": "shared/gameLogic.js:1459-1492 (canPlaceRoad, free-road and normal branches)",
+    "detail": "Connectivity accepts an end vertex if the player owns a building or an adjacent road there, without checking for an opponent's building on that vertex. Official rules forbid continuing a road past another player's settlement or city. hasOpponentBuildingAtVertex (2260) exists but is only used for road length, so Longest Road is not inflated, but players can reach settlement spots past a block. The client has no legality check and bots use the same canPlaceRoad, so the harness cannot flag it. No test covers it.",
+    "evidence": "Live server accepted it in real runs: 4p-chaos #1 n=271 `Ran2 road e_1_-1_2 connects only THROUGH Ran3's settlement at v_1_-1_3`, #2 n=529, #3 n=1887, plus 9 more across other reports; 4p-competitive game #2 PT2JOA n=188/195/224 and game #3 PTWUXP n=310. Engine repro: `canPlaceRoad(P0, e_0_0_2 [only reachable via P1 settlement]) -> {\"valid\":true}`. Offline sim: 256 illegal roads in 180 of 400 games (45%).",
+    "reportedBy": [
+      "play:4p-standard-chaos",
+      "play:4p-standard-competitive"
+    ],
+    "verification": [
+      {
+        "verdict": "CONFIRMED",
+        "severity": "high",
+        "reasoning": "I reproduced this from scratch against shared/gameLogic.js, and the code shows the same thing.\n\n**Code**\n- In canPlaceRoad, the free-road branch (shared/gameLogic.js:1459-1468) and the normal branch (1469-1491) both treat an end vertex as connected if the player has a building there (hasPlayerBuildingAtVertex) or owns a road on one of that vertex's other edges (hasPlayerRoadAtEdge).\n- Neither branch checks whether an opponent has a building on that vertex.\n- hasOpponentBuildingAtVertex (2260) is only called from calculateRoadLength's DFS (2237). So Longest Road is cut correctly, but placement is not.\n- The server adds nothing on top. party/server.js:447-460 passes straight to GameLogic.placeRoad, and party/validate.js:159 only checks the shape of the edge key.\n- The README says \"Only use the local server, never the live site\", so the relevant server is the local one, and it behaves the same as the engine.\n\n**Repro (/tmp/playtest-verify-F09/repro.mjs)**\n- Setup: a 2-player game moved to playing/main. P0 has a settlement at v_0_0_0 and roads e_0_0_0 and e_0_0_1. P1 has a settlement at v_0_0_2, the far end of P0's road. P0 has nothing touching v_0_0_3. The target edge e_0_0_2 runs v_0"
+      },
+      {
+        "verdict": "CONFIRMED",
+        "severity": "high",
+        "reasoning": "I tried to refute this as a harness artifact or as intended behaviour, and couldn't do either. The bug is in the engine itself.\n\n1. Code: in canPlaceRoad (shared/gameLogic.js:1459-1468 for the free-road branch, 1469-1491 for the normal branch), an end vertex counts as connected if the player has a building there or one of their roads touches it. No branch checks whether an opponent's building sits on that vertex. hasOpponentBuildingAtVertex (2260) is only called from calculateRoadLength (2237). So the author knew about the blocking rule and applied it to Longest Road but not to placement.\n\n2. Server path: party/server.js:447-459 calls GameLogic.placeRoad directly. party/validate.js:159 only checks the shape of edgeKey. Nothing else filters the move, so the live-server results the harness reported are what this engine would produce. The bots did not do anything special to cause them.\n\n3. My own engine repro (/tmp/playtest-verify-F09/repro.mjs), with no bot code involved, accepts the road through an opponent's settlement or city in both the normal and free-road branches. It then lets the player keep building and place a settlement at a spot reachable only through the block. A control"
+      }
+    ]
+  },
+  {
+    "id": "F11",
+    "severity": "high",
+    "originalSeverity": "high",
+    "status": "CONFIRMED",
+    "title": "Any reconnect error, including a transient timeout, wipes the session and loses the seat for good",
+    "location": "client/src/App.jsx:115-133; client/src/lib/partykit-client.js:35,100-116",
+    "detail": "The reconnect effect's catch treats every rejection as 'room expired' and calls leaveRoom, saveSession(null), setSession(null) with 'Your expedition ended while you were away.' call() rejects after the 8 s timeout and does not reject on socket close, so a slow cold Durable Object or a drop between open and ack also lands here. The playerId only lives in localStorage, so the seat is lost permanently and the game stalls. Only 'Game not found' and 'Player not found in game' should clear the session.",
+    "evidence": "App.jsx:123-132 catch block: `await leaveRoom(session.roomCode); saveSession(null); setSession(null); pushNotification('Your expedition ended while you were away.');`. partykit-client.js:103-106: `setTimeout(() => { pending.delete(ackId); reject(new Error(`Timed out waiting for ${type}`)); }, CALL_TIMEOUT_MS)`.",
+    "reportedBy": [
+      "review:client-ux"
+    ],
+    "verification": [
+      {
+        "verdict": "CONFIRMED",
+        "severity": "high",
+        "reasoning": "I reproduced the main claim against the local wrangler server, using the real client wrapper and a verbatim copy of the reconnect effect. If the socket opens but the reconnect ack never arrives, call() rejects after 8 s with \"Timed out waiting for reconnect\". The catch block at client/src/App.jsx:123-132 then runs leaveRoom, saveSession(null) and setSession(null), and shows \"Your expedition ended while you were away.\" The seat cannot be recovered. The playerId was only in localStorage. recentRooms in cache.js stores only {code, host}, and leaveRoom clears the IndexedDB snapshot. A fresh joinGame on a started game is rejected with \"already_started: Game already started\" (party/server.js:278-279). The server has no kick, skip or forfeit handler, so if it was the lost player's turn, everyone else gets \"Not your turn\" and the game stalls.\n\nTwo of the finding's sub-claims are wrong, which narrows when this can happen:\n(1) A real drop between open and ack does NOT reach the wipe. call() does not reject on socket close (it only times out), but status is in the effect's deps (App.jsx:135). The close event changes status, React runs the cleanup, and cancelled becomes true, so the catch retu"
+      },
+      {
+        "verdict": "CONFIRMED",
+        "severity": "high",
+        "reasoning": "I reproduced the main claim. Two of the routes the finding names do not lead to the wipe, so its explanation needs correcting.\n\nWhat I ran: an esbuild bundle (/tmp/playtest-verify-F11/harness.js, built by build.mjs) that uses the real client/src/hooks/useRoom.js, the real client/src/lib/partykit-client.js with the real partysocket, and the real zustand store. The App.jsx:106-135 reconnect effect is copied verbatim. Only IndexedDB cache.js is stubbed. Traffic goes through a fault-injecting TCP proxy on :18787 to the running wrangler dev on :8787. Each scenario uses a fresh 2-player game that has already started.\n\n1. Main claim (CONFIRMED, scenario S2). If the link stalls right after the socket opens, the server's ack never arrives. The socket stays open and nothing changes in the effect's deps, so `cancelled` stays false. After 8 s, `call()` rejects with 'Timed out waiting for reconnect'. The catch then clears localStorage, sets the session to null and shows 'Your expedition ended while you were away.' The server still holds the seat: a direct `reconnect(bobId)` returns ok:true. The seat cannot be recovered: `joinGame` returns 'already_started: Game already started', and party/ and "
+      }
+    ]
+  },
+  {
+    "id": "F10",
+    "severity": "medium",
+    "originalSeverity": "high",
+    "status": "CONFIRMED",
+    "title": "Dev cards bought during another player's Special Building Phase stay unplayable through the buyer's whole next turn",
+    "location": "shared/gameLogic.js:1652-1653 (buyDevCard pushes to newDevCards), 2040-2043 (only the ender's own endTurn moves newDevCards), 2091-2104 (endSpecialBuild never moves them), 1701-1704",
+    "detail": "newDevCards only move into developmentCards when that player ends their own turn, so an SBP purchase is locked for the buyer's next turn and playable only a full round later. The official rule only bans playing on the turn of purchase, and SBP is not the buyer's turn; the engine's own comment (1626) agrees. Most dev cards are bought in SBP at 5-6p, so this delays most knights and Largest Army races. Fix: tag cards with the turn bought, or move all players' newDevCards at turn end.",
+    "evidence": "/tmp/playtest-5p-extended-sbp-on/repro-sbp-devcard-delay.mjs: `P1 buys in P0's SBP: card: knight`, `now currentPlayerIndex = 1 turnPhase = roll`, `P1 developmentCards = [] newDevCards = [\"knight\"]`, `P1 plays knight pre-roll on own turn: You do not have this card`, same in main phase. Live: 13/23 and 24/34 dev buys in SBP (5p), 133/211 (63%) in 6p. sim: 750 own turns started with a stuck SBP-bought card (5p); 836 locked action cards (6p).",
+    "reportedBy": [
+      "play:5p-extended-sbp-on",
+      "play:6p-extended-sbp-on",
+      "audit:rules"
+    ],
+    "verification": [
+      {
+        "verdict": "CONFIRMED",
+        "severity": "medium",
+        "reasoning": "I reproduced this from scratch with my own setup code, not the original harness. The code confirms it too.\n\nWhy it happens:\n- buyDevCard puts every purchase into player.newDevCards (gameLogic.js:1653). That includes purchases in the Special Building Phase, which canPlayerBuildNow allows at 2129-2131.\n- playDevCard only looks in player.developmentCards (1701-1704).\n- Only one place moves cards from newDevCards to developmentCards: endTurn, for the player whose turn is ending (2041-2043).\n- When the Special Building Phase ends, endSpecialBuild moves play to the next player at 2096-2104 without promoting anyone's newDevCards.\n- So the player right after the current one (who builds first in the Special Building Phase and also takes the next turn) cannot play the card on that turn. It only becomes playable after they end that turn.\n- The server adds nothing on top. party/server.js:480-489 (buyDevCard) and 604-622 (endSpecialBuild) just call the engine. No other code touches newDevCards apart from the endTurn promotion, setup and the player view masking.\n\nRules context:\n- The docstring at 1625 says the card \"can't be played until next turn\", so this behaviour also contradicts the engine'"
+      },
+      {
+        "verdict": "CONFIRMED",
+        "severity": "high",
+        "reasoning": "I tried to refute F10 as either a harness artifact or intended behaviour. It is neither.\n\n1. **What the code does.** Only one line in the repo moves cards out of newDevCards, and it only runs in the ender's own endTurn (shared/gameLogic.js:2040-2043). Nothing else promotes cards: not endSpecialBuild (2077-2109), not party/server.js, not getPlayerView. buyDevCard is allowed during the Special Building Phase (SBP) through canPlayerBuildNow (1636-1639) and always pushes the card to newDevCards (1652-1653). playDevCard only looks in developmentCards (1701-1704). So a card bought in someone else's SBP sits in newDevCards through the buyer's whole next turn. It only becomes playable after that turn ends, a full round late.\n\n2. **Not a harness artifact.** I wrote my own repro that calls the engine directly, without the playtest bot or its setup.mjs. My only shortcut is skipping board setup, and no code on this path reads the board. The problem reproduces for the next player (P1) and for the last player in SBP order (P4). A 4-player control game shows normal promotion at the buyer's own endTurn.\n\n3. **Not intended behaviour.**\n   - The engine's own comments describe the official rule: \"Car"
+      }
+    ]
+  },
+  {
+    "id": "F12",
+    "severity": "medium",
+    "originalSeverity": "medium",
+    "status": "CONFIRMED",
+    "title": "The bank has unlimited cards: no 19-per-resource (24 in 5-6p) supply or shortage rule",
+    "location": "shared/gameLogic.js:849-898 (no bank field in createGame), 1088-1124/1116 (distributeResources), 1754-1780/1776 (yearOfPlentyPick), 1835-1879/1875-1876 (bankTrade); party/validate.js:26 comment 'bank has 19 of each'",
+    "detail": "Production, bank trades and Year of Plenty always pay out. The official rules cap supply at 19 (24 in the extension), pay nobody when the bank cannot cover all owed players (unless only one is owed), and block trades/picks from an empty pile. Without this, hoarding is free and scarcity, Monopoly swings and late-game economics change. Rarely matters in 2p, often in 4-6p.",
+    "evidence": "/tmp/playtest-4p-standard-chaos repro-rules.out E: `grain in hands before: 19 | state has bank field? false` -> YoP x2 + bankTrade succeed -> `grain in hands after : 22`. /tmp/playtest-rules/04-bank-supply.mjs: `roll 8 ... brick in circulation = 23`. Sims: 4p chaos `games exceeding 19: 76/200, max=49`; 4p competitive 131/400 (33%); 4p all-styles 50/300 (max 35); 4p builders 30/100; 2p 0/200; 6p `17/60 games above 24` (SBP on), 22/60 (off), max hand 41-45.",
+    "reportedBy": [
+      "play:2p-standard-duel",
+      "play:3p-standard-mixed",
+      "play:4p-standard-all-styles",
+      "play:4p-standard-chaos",
+      "play:4p-standard-competitive",
+      "play:6p-extended-sbp-on",
+      "play:6p-extended-sbp-off",
+      "audit:rules"
+    ],
+    "verification": [
+      {
+        "verdict": "CONFIRMED",
+        "severity": "medium",
+        "reasoning": "I reproduced it, and the code agrees. The engine has no bank or supply model anywhere:\n- `createGame` (shared/gameLogic.js:848-898) returns state with no bank or supply field.\n- `distributeResources` (gameLogic.js:1088-1124, line 1116 `player.resources[hex.resource] += amount`) always pays out, with no shortage check.\n- `yearOfPlentyPick` (gameLogic.js:1776 `player.resources[resource]++`) always pays.\n- `bankTrade` (gameLogic.js:1875-1876) only checks the player's own hand and never the bank's stock.\n\nA grep across shared/, party/ and client/src finds no supply or shortage logic. The comment at party/validate.js:26 ('bank has 19 of each') is wrong: nothing enforces it.\n\nIt is a real deviation from the official rules (19 of each resource, or 24 with the 5-6 player extension, plus the shortage rule), so it fits the rubric's \"medium\" level. I kept medium. It does not corrupt state or stall a game, so it is not high.\n\nOne caveat: this is a known, deliberately deferred gap, not a new discovery. docs/audit/2026-11-26-audit.md:76 lists it as \"M3. No bank limits (19 of each resource)\", and docs/plans/2026-11-26-phase-0-hosting-and-hygiene.md:156 lists \"Bank limits\" under \"Out of scope (Pha"
+      }
+    ]
+  },
+  {
+    "id": "F13",
+    "severity": "medium",
+    "originalSeverity": "medium",
+    "status": "CONFIRMED",
+    "title": "Board generator has no red-number rule: 6/8 tokens touch on about 86% of standard and 96.5% of extended boards",
+    "location": "shared/gameLogic.js:796-820 (createGame), 985-1008 (shuffleBoard)",
+    "detail": "Number tokens get a plain Fisher-Yates shuffle with no adjacency check, against the official variable-setup rule that 6 and 8 must not touch. Almost every board has a red hotspot, about half have a 14-15 pip corner (official max 13), the first picker takes it, and the robber target becomes obvious. Swingier especially in 2p snake setup.",
+    "evidence": "/tmp/playtest-2p-standard-duel/repro-red-number-adjacency.mjs (20,000 boards): `adjacent red (6/8): 17328 (86.6%)`, `adjacent identical red: 8615 (43.1%)`, `best vertex >=14 pips: 9511 (47.6%) max=15`. /tmp/playtest-4p-standard-all-styles/red-adjacency.mjs: `4322/5000 (86.4%)`. repro-extended-components.mjs: `extended boards with adjacent 6/8 tokens: 1931/2000 (96.5%)`.",
+    "reportedBy": [
+      "play:2p-standard-duel",
+      "play:4p-standard-all-styles",
+      "play:5p-extended-sbp-on"
+    ],
+    "verification": [
+      {
+        "verdict": "CONFIRMED",
+        "severity": "medium",
+        "reasoning": "I tried to refute this and couldn't. The code and an independent repro both back the claim.\n\n**Code**\n- `createGame` (shared/gameLogic.js:797-815) and `shuffleBoard` (shared/gameLogic.js:986-1001) both call the plain Fisher-Yates `shuffle()` at shared/gameLogic.js:289-296 on `NUMBER_TOKENS_STANDARD` (line 208) or `NUMBER_TOKENS_EXTENDED` (lines 211-214).\n- They then assign the tokens to hexes in order, skipping deserts. Nothing checks adjacency and nothing retries.\n- A grep for any balancing or red-number logic in shared/, party/ and client/src finds nothing.\n- The server handlers call these functions directly with no post-check: `createGame` at party/server.js:250-257 and `shuffleBoard` at party/server.js:348-353.\n\n**Rule**\n- The official variable setup says 6 and 8 must not touch. When 6/8 are non-adjacent, a corner can hold at most 13 pips (5+4+4). A 14 needs 5+5+4 and a 15 needs 5+5+5, so both need two red tokens touching. The 14-15 pip corners the finding reports follow directly from the missing rule.\n\n**Repro**\n- My script uses its own axial-neighbour and vertex-triangle maths and calls the real exported `createGame` and `shuffleBoard`.\n- The numbers match the finding: 86-87%"
+      }
+    ]
+  },
+  {
+    "id": "F14",
+    "severity": "medium",
+    "originalSeverity": "medium",
+    "status": "CONFIRMED",
+    "title": "The server accepts one-sided gift/beg trades and like-for-like trades; the client only blocks one-sided ones",
+    "location": "shared/gameLogic.js:1899-1905 (proposeTrade rejects only offer+request both empty); party/validate.js:175-178; client/src/pages/Board.jsx:942-948",
+    "detail": "Official rules forbid giving cards away and trading like for like. The engine accepts offer-only gifts, request-only begs and same-resource swaps. The PWA requires both sides non-empty but does not block like-for-like, so client and server disagree. A scripted client can move a whole hand to a partner (collusion or kingmaking in 3-4p).",
+    "evidence": "/tmp/playtest-rules/06-domestic-trade.mjs: `gift (offer 3 ore, request nothing): { success: true }` -> accepted; `beg: { success: true }` -> accepted; `like-for-like (1 wool for 1 wool): { success: true }` -> accepted. /tmp/playtest-3p-standard-mixed/rule_deviations.mjs: `propose {brick:1} for {brick:2} -> success; accept -> traded: true`. Also repro-trade-robber-edges.mjs (2p), minor-rules.mjs (4p all-styles), repro-rules.out F (4p chaos), repro_rules.mjs R6 (4p competitive).",
+    "reportedBy": [
+      "play:2p-standard-duel",
+      "play:3p-standard-mixed",
+      "play:4p-standard-all-styles",
+      "play:4p-standard-chaos",
+      "play:4p-standard-competitive",
+      "audit:rules"
+    ],
+    "verification": [
+      {
+        "verdict": "CONFIRMED",
+        "severity": "medium",
+        "reasoning": "I reproduced this two ways: directly against the engine, and end to end over WebSocket on the local server at ws://127.0.0.1:8787.\n\nCode path:\n- party/validate.js:109-118. `resourceMap` drops zero entries and accepts an empty map. `proposeTrade` (validate.js:175-178) applies it to both offer and request with no further check.\n- party/server.js:535-546 passes the cleaned payload straight to `GameLogic.proposeTrade`.\n- shared/gameLogic.js:1903-1905 rejects a trade only when offer plus request sums to 0. Nothing requires both sides to be non-empty, and nothing rejects the same resource appearing on both sides.\n- `respondToTrade` (gameLogic.js:1966-1975) moves the offer one way and the request the other, so a trade like {brick:1} for {brick:2} nets out to a 1-brick handout.\n\nClient:\n- Board.jsx:942-947 `canPropose` requires totalOffer > 0 and totalRequest > 0, but has no check for overlapping resources. The client and server rules therefore differ.\n- The finding understates one point. Because overlapping resources are not blocked, the PWA itself can send a disguised gift, for example offer {ore:3, wool:1} for request {wool:1}. Gifting is not limited to scripted clients. This last point"
+      }
+    ]
+  },
+  {
+    "id": "F15",
+    "severity": "medium",
+    "originalSeverity": "medium",
+    "status": "CONFIRMED",
+    "title": "Stealing after moving the robber is optional even when an adjacent opponent has cards ('Steal nothing')",
+    "location": "shared/gameLogic.js:1213-1225 (moveRobber validates a steal only if requested); party/validate.js:154-157 (stealFromPlayerId optional); client/src/pages/Board.jsx:139-147,465",
+    "detail": "Official rules make the steal mandatory when an adjacent opponent has cards. The engine accepts a robber move with no victim, and the UI's multi-victim chooser offers 'Steal nothing', while a single victim is auto-stolen, so behaviour is inconsistent. May be a deliberate house rule. The steal itself (random card from hand) is correct.",
+    "evidence": "/tmp/cc-ux-playtest/robber-no-steal.mjs: `getPlayersOnHex -> {\"players\":[{\"name\":\"P1\",\"hasResources\":true}]}` then `moveRobber with NO victim -> {\"ok\":true,\"result\":{\"success\":true,\"stolenInfo\":null}}`. /tmp/playtest-3p-standard-mixed/rule_deviations.mjs: `moveRobber onto Bea-hex, no steal -> stolenInfo: null (Bea held 5 ore)`. Also 2p repro-trade-robber-edges.mjs, 4p minor-rules.mjs, repro-rules.out D, repro_rules.mjs R5, /tmp/playtest-rules/07-devcard-timing.mjs (E).",
+    "reportedBy": [
+      "play:2p-standard-duel",
+      "play:3p-standard-mixed",
+      "play:4p-standard-all-styles",
+      "play:4p-standard-chaos",
+      "play:4p-standard-competitive",
+      "audit:rules",
+      "review:client-ux"
+    ],
+    "verification": [
+      {
+        "verdict": "CONFIRMED",
+        "severity": "medium",
+        "reasoning": "I reproduced it in the engine and over the live local server, and the code confirms it.\n\nCode path:\n- shared/gameLogic.js:1213-1225: `moveRobber` checks the victim only inside `if (stealFromPlayerId)`. When no victim is passed, it moves the robber at line 1227 and steals nothing at lines 1231-1253. It never checks whether `getPlayersOnHex(game, hexKey, currentPlayerIndex)` returns opponents who hold cards.\n- party/validate.js:154-157 accepts a missing `stealFromPlayerId` via `optionalPlayerId`. That helper (validate.js:87-90) maps undefined, null or '' to undefined.\n- party/server.js:412-416 passes the value straight to the engine with no further check.\n- client/src/pages/Board.jsx:139-147: when no adjacent player has cards the robber moves with no steal, one such player is robbed automatically, and two or more open a chooser. That chooser has a 'Steal nothing' button (line 465) which calls `onStealPicked(null)`, and lines 307-311 then call `doMoveRobber(hexKey, null)`. So skipping is offered only when there are several victims, never when there is one. The finding's claim that the behaviour is inconsistent holds.\n\nIs it a deliberate house rule? Nothing documents it as one. docs/ve"
+      }
+    ]
+  },
+  {
+    "id": "F16",
+    "severity": "medium",
+    "originalSeverity": "medium",
+    "status": "CONFIRMED",
+    "title": "The first player to accept takes the trade immediately; the proposer cannot choose a partner or see responses",
+    "location": "shared/gameLogic.js:1946-1977; client/src/pages/Board.jsx:973-985,1067-1101",
+    "detail": "respondToTrade executes on the first accept. Official rules let the active player pick among willing players. With 3-6 players it becomes a race to tap, and a leader can be fed by whoever reacts fastest. There are no counter-offers, the proposer's panel never shows who accepted or declined, and responders' full-screen modal has no dismiss so they cannot check the board first. The harness shows the skew in a fixed form because it asks bots in join order.",
+    "evidence": "gameLogic.js:1976-1977 `game.tradeOffer = null; return { success: true, traded: true }` on first accept. 3p run: 33 accepted trades by acceptor Ada 17, Cal 12, Bea 4; game #3 Bea's accept at n=411 preceded Ada's winning settlement at n=412. 6p run-2026-11-30T05-54-45-1pxg: first responder asked `{\"Ada\":20,\"Bea\":3}` and `{\"Bea\":6,\"Ada\":20}`. Board.jsx:1079 `fixed inset-0 z-50` with only Decline/Accept.",
+    "reportedBy": [
+      "play:3p-standard-mixed",
+      "play:6p-extended-sbp-off",
+      "review:client-ux"
+    ],
+    "verification": [
+      {
+        "verdict": "CONFIRMED",
+        "severity": "medium",
+        "reasoning": "I tried to refute this and could not. The code and a repro both show the behaviour.\n\n1. Engine. In shared/gameLogic.js:1946-1977, when `accept` is true, respondToTrade checks resources, moves the goods straight away, sets `game.tradeOffer = null` and returns `{success:true, traded:true}`. Nothing collects acceptances, and the proposer has no step to confirm or choose. Only declines are recorded (line 1979, `responses[playerId]='decline'`), so the `'accept'` value in the comment at line 1920 is never written. The module exports no function for picking a partner or making a counter-offer: the trade exports are bankTrade, cancelTrade, getTradeRatio, proposeTrade and respondToTrade.\n\n2. Server. party/server.js:548-562 passes the call straight to GameLogic.respondToTrade and broadcasts `tradeAccepted`/`tradeDeclined` with `by`. It adds no arbitration step.\n\n3. Client. client/src/stores/gameStore.js:106-109 drops the tradeProposed, tradeAccepted and tradeDeclined events (\"handled purely via the gameState tick\"). The proposer gets no toast saying who accepted or declined. While the offer is open, the proposer's panel (Board.jsx:973-985) shows only \"Your offer is on the table\", the bundle "
+      }
+    ]
+  },
+  {
+    "id": "F18",
+    "severity": "medium",
+    "originalSeverity": "medium",
+    "status": "CONFIRMED",
+    "title": "The 34-card extended dev deck has 23 knights and 2/2/2 progress cards instead of 20 knights and 3/3/3",
+    "location": "shared/gameLogic.js:79-85, 792-794 (`[...DEV_CARD_DISTRIBUTION, ...DEV_CARD_DISTRIBUTION.slice(0, 9)]`)",
+    "detail": "slice(0,9) of a list starting with 14 knights adds 9 knights. The official 5-6 extension adds 6 knights plus one each of Road Building, Year of Plenty and Monopoly. The total is right but the mix favours Largest Army and makes progress cards a third rarer. No test checks the extended mix (tests/test-full-game.js:149 checks only the standard deck).",
+    "evidence": "/tmp/playtest-rules/05-devdeck.mjs: `extended 34 { knight: 23, victoryPoint: 5, roadBuilding: 2, yearOfPlenty: 2, monopoly: 2 }` vs official `knight: 20, victoryPoint: 5, roadBuilding: 3, yearOfPlenty: 3, monopoly: 3`. Live 6p: 122 of 148 dev cards played were knights (82%).",
+    "reportedBy": [
+      "play:5p-extended-sbp-on",
+      "play:6p-extended-sbp-on",
+      "play:6p-extended-sbp-off",
+      "audit:rules"
+    ],
+    "verification": [
+      {
+        "verdict": "CONFIRMED",
+        "severity": "medium",
+        "reasoning": "I reproduced it, and the code shows it directly. shared/gameLogic.js:79-85 builds DEV_CARD_DISTRIBUTION with 14 knights first, then 5 VP, then 2 each of Road Building, Year of Plenty and Monopoly. Lines 792-794 build the extended deck as `[...DEV_CARD_DISTRIBUTION, ...DEV_CARD_DISTRIBUTION.slice(0, 9)]`. The first 9 entries are all knights, so the 9 extra cards are 9 knights. The official 5-6 player extension adds 6 knights and one each of Road Building, Year of Plenty and Monopoly, giving 20/5/3/3/3. ClubCatan's 34-card deck is 23/5/2/2/2 instead.\n\nThe claim about tests is also right. tests/test-full-game.js:144-153 only checks the standard 25-card mix. No other test reads devCardDeck counts for an extended game: test-validate.js and test-special-build.js create extended games but never check the deck.\n\nSeverity stays medium. It breaks the official rules and changes balance: progress cards are 6/34 instead of 9/34, and knights are 68% of the deck instead of 59%, which helps Largest Army. It does not corrupt state or block a game.\n\nOne caveat: the \"82% of played cards were knights\" live figure overstates the skew. VP cards are never played and bots may favour knights, so treat it a"
+      }
+    ]
+  },
+  {
+    "id": "F19",
+    "severity": "medium",
+    "originalSeverity": "medium",
+    "status": "CONFIRMED",
+    "title": "SBP requires an explicit pass from every other player every turn, with no auto-skip and no way to skip an idle or disconnected player",
+    "location": "shared/gameLogic.js:2053-2062,2077-2109; party/server.js:86-96 (onClose only broadcasts), 245-660 (no skip/kick handler), 604-623, 619-620",
+    "detail": "Each turn opens 4-5 SBP slots, each needing endSpecialBuild, and each pass costs a storage write and a broadcast. Only about 8% of slots are used and about 17% could afford anything. Once an SBP UI exists, that is 4-5 extra taps per turn (about 425 over an 85-turn 6p game), and one sleeping or disconnected phone blocks the whole table with no timeout.",
+    "evidence": "5p server run: endSpecialBuild 304/722 (42%) and 372/949 (39%) of actions; used slots 24/304 (7.9%), 31/372 (8.3%). 6p live 8 games: 3396 of 7665 non-probe actions (44.3%), exactly 5 per endTurn. 5p sim: `SBP slots 20231; could afford 3523 (17.4%); used 1783 (8.8%)`; 6p sim: 2222/26978 (8.2%).",
+    "reportedBy": [
+      "play:5p-extended-sbp-on",
+      "play:6p-extended-sbp-on"
+    ],
+    "verification": [
+      {
+        "verdict": "CONFIRMED",
+        "severity": "medium",
+        "reasoning": "I reproduced this in the engine and on the local server, and the code backs it up.\n\nHow the code behaves:\n- shared/gameLogic.js:2053-2062: in any extended game with more than 4 players and enableSpecialBuild on, endTurn always moves turnPhase to 'specialBuild'.\n- gameLogic.js:2087-2088: endSpecialBuild accepts only the player at specialBuildIndex.\n- gameLogic.js:2096-2107: the phase ends only after every other seat has passed in order, so each turn needs exactly N-1 explicit passes.\n- Nothing checks whether a player can afford anything. There is no timer and no skip anywhere in gameLogic.js or party/server.js.\n- server.js:86-96 (onClose) only broadcasts 'playerDisconnected'.\n- The HANDLERS table (server.js:245-660) has no skip, kick or force-pass handler.\n- Each pass runs persist() (a storage put plus setAlarm) and broadcasts 'specialBuildNext' plus a gameState to every connection (server.js:609-620).\n\nLimits on the claim:\n(1) The disconnected-player stall is not unique to the special building phase (SBP). There is also no skip or timeout for a regular turn, a discard or the robber. SBP makes it worse, because every seat becomes a blocker on every turn.\n(2) The stall can be undone:"
+      }
+    ]
+  },
+  {
+    "id": "F21",
+    "severity": "medium",
+    "originalSeverity": "medium",
+    "status": "CONFIRMED",
+    "title": "A new invite link is ignored when an old session is still in localStorage",
+    "location": "client/src/App.jsx:53,107-133,270-287; party/server.js:313-328",
+    "detail": "On boot the old session loads; the invite effect sees session.roomCode, drops the ?room= code and strips it from the URL, and the app reconnects to the old room (reconnect has no phase check). A friend who closed last week's game-over screen lands on the old GameOverOverlay, or on Landing with the 'ended while you were away' toast if it expired. The new code is lost either way.",
+    "evidence": "App.jsx:278-286: `if (session?.roomCode && invitedCode) { setInvitedCode(null); ... url.searchParams.delete('room'); window.history.replaceState(...) }`. Only handleLeave and the reconnect-failure catch clear the session; rooms live 7 days (server.js:48).",
+    "reportedBy": [
+      "review:client-ux"
+    ],
+    "verification": [
+      {
+        "verdict": "CONFIRMED",
+        "severity": "medium",
+        "reasoning": "I tried to refute this and couldn't. The client code shows the bug plainly, and I reproduced the server half against the local dev server.\n\nClient side (client/src/App.jsx):\n- Line 53: `useState(loadSession)` loads the old `{roomCode, playerId}` from localStorage on boot.\n- Lines 271-275: `invitedCode` is read from `?room=` at the same time.\n- Lines 278-287: the \"clear invite\" effect only checks `session?.roomCode && invitedCode`. It never checks whether the two codes match. On the first commit after boot it calls `setInvitedCode(null)`, deletes `room` from the URL and calls `history.replaceState`. So the new code is dropped before the user sees any UI.\n- Line 58 (`useRoom(session?.roomCode)`) opens a socket to the old room.\n- Lines 107-133: the reconnect effect calls `reconnect` with the stored playerId.\n- First render: with a session, the app never renders Landing. It shows ConnectingCard, Lobby or Board (lines 299-361).\n\nServer side (party/server.js:313-328): `reconnect` only checks that the game exists and the player is in it. It has no phase check, so a finished game rebinds and Board shows GameOverOverlay (Board.jsx:471-477).\n\nIf the old room is gone, `requireGame` rejects wi"
+      }
+    ]
+  },
+  {
+    "id": "F22",
+    "severity": "medium",
+    "originalSeverity": "medium",
+    "status": "CONFIRMED",
+    "title": "Board tap targets are about half the claimed 44px, pinch-zoom is disabled, and legal spots are never highlighted",
+    "location": "client/src/components/board/HexBoard.jsx:75-81,183-206,208-239; client/src/pages/Board.jsx:317,346-353",
+    "detail": "Vertex hit discs are 0.64*SIZE and edge hit lines 0.28*SIZE thick, with vertex discs covering edge ends. touchAction 'pan-y' on <main> and the SVG blocks pinch-zoom. Board never passes `highlights`, so players learn the distance rule from error toasts. Roads, especially on the 5-6 board, take repeated attempts.",
+    "evidence": "/tmp/cc-ux-playtest/tap-targets.mjs: `standard 375x667: vertex hit 22.0px | edge 34.3x9.6px, edge-only zone 12.4px`; `extended 360x640: vertex 18.1px | edge-only zone 10.2px`. HexBoard.jsx:184 comment: 'Touch-friendly (~44px at default scale)'.",
+    "reportedBy": [
+      "review:client-ux"
+    ],
+    "verification": [
+      {
+        "verdict": "CONFIRMED",
+        "severity": "medium",
+        "reasoning": "I tried to refute all three parts of the finding and could not. The code and an independent geometry repro both support them.\n\n1) The tap targets are too small. HEX.SIZE is 56 (hex-math.js:115). The vertex hit radius is SIZE*0.32 (HexBoard.jsx:193) and the edge hit stroke is SIZE*0.28 (HexBoard.jsx:234). The viewBox is boardBounds(hexes, SIZE, SIZE*0.9) (HexBoard.jsx:50). The SVG is w-full inside px-2 / max-w-[640px] and capped at max-h min(58dvh,640px) (HexBoard.jsx:75, Board.jsx:343-345). On every phone size I tried the board is limited by width, so dvh shrinking under browser chrome cannot make it larger. The vertex disc comes out at 21-24px on the standard board and 18-21px on the extended board, about half of 44px and below WCAG 2.5.8's 24px minimum. The comment at HexBoard.jsx:184 ('~44px at default scale') is wrong: 2*0.32*56 = 35.8 SVG user units, which is about 22 screen px at 375px width. The vertex hit layer is drawn after the edge layer (HexBoard.jsx:148 comment 'edges first so vertex hit-discs win on overlap'). So a discs covers each end of every edge, and only about 12-15px x 8-10px of each edge is tappable on its own.\n\nMis-taps on a disc also fail without useful feed"
+      }
+    ]
+  },
+  {
+    "id": "F23",
+    "severity": "medium",
+    "originalSeverity": "medium",
+    "status": "CONFIRMED",
+    "title": "In robber mode, tapping a hex on its number token does nothing",
+    "location": "client/src/components/board/HexBoard.jsx:114-117,243-249,280-311",
+    "detail": "onHexClick is on each HexTile <g>, but NumberToken is drawn in a sibling group above the tiles without pointerEvents='none', so taps on the token (the hex centre, where people tap) never reach the hex.",
+    "evidence": "HexBoard.jsx:286-287 `<circle r={HEX.SIZE * 0.34} fill=\"#fafaf3\" .../>` with no pointerEvents; only outline polygons carry pointerEvents=\"none\" (261, 271). Token is 23.3px of a 59.4px-wide hex at 375px.",
+    "reportedBy": [
+      "review:client-ux"
+    ],
+    "verification": [
+      {
+        "verdict": "CONFIRMED",
+        "severity": "medium",
+        "reasoning": "I reproduced it in a real browser. The code also shows it plainly.\n\n- onHexClick is only attached to the HexTile <g> (HexBoard.jsx:249).\n- NumberToken is drawn in a separate sibling group, GROUP-C (HexBoard.jsx:114-117), after GROUP-A.\n- Its disc has an opaque fill and no pointerEvents (line 287: circle r=HEX.SIZE*0.34, fill #fafaf3). Its <text> (288-298) and dot circles (301-307) have none either.\n- Only the two outline polygons opt out, at lines 261 and 271.\n\nIn SVG the element drawn last is the one that gets the tap. The click then bubbles up through the token's parents (token <g>, then GROUP-C, then <svg>). The HexTile <g> is not one of those parents, so its handler never runs.\n\nBoard.jsx:352 passes onHexClick only when isRobberTurn. In robber mode onVertexClick and onEdgeClick are undefined (Board.jsx:350-351), so the hit overlays are not drawn and nothing else catches the tap. A tap on the token does nothing at all: no toast, no server call. The status line tells the player 'Move the robber: tap a hex' (Board.jsx:550), and the token sits right in the middle of the hex where people tap.\n\nSeverity stays medium. The game is not stuck: tapping the hex outside the 23.3px token wor"
+      }
+    ]
+  },
+  {
+    "id": "F24",
+    "severity": "medium",
+    "originalSeverity": "medium",
+    "status": "CONFIRMED",
+    "title": "On small phones the Roll / End Turn / Confirm button starts hidden under the fixed nav and HUD",
+    "location": "client/src/pages/Board.jsx:317-378,566-603; client/src/components/ui/BottomNav.jsx:18-25; client/src/components/ui/ResourceHUD.jsx:20-28",
+    "detail": "The TurnCard sits below a board up to 58dvh tall, and BottomNav plus ResourceHUD cover the bottom ~128px. On 360x640 and 375x667 the primary button is fully covered at scroll 0, and after scrolling the board top hides under the sticky header. Estimate from Tailwind values; needs real-device check.",
+    "evidence": "/tmp/cc-ux-playtest/layout-fold.mjs: `standard 360x640: button y=574-618 | BottomNav from y=560 | unobstructed 0/44`; `375x667: unobstructed 0/44`; `390x844: 44/44`.",
+    "reportedBy": [
+      "review:client-ux"
+    ],
+    "verification": [
+      {
+        "verdict": "CONFIRMED",
+        "severity": "medium",
+        "reasoning": "I tried to refute this by rendering the real built client instead of estimating from Tailwind classes. The local wrangler server on :8787 serves client/dist, which was built on Nov 30, after the last source edit. I loaded it in headless Chromium 141 (Playwright 1.56, mobile, touch, DPR 2). WebSocket bots created a fresh room and played setup, then the browser took over a seat through the `clubcatan:session` localStorage key and the normal `reconnect` path. I measured getBoundingClientRect and elementFromPoint along the button's centre column.\n\nThe claim holds, and the typical turn is worse than the original estimate:\n\n- **Code:** The TurnCard section is z-20 (Board.jsx:360). It sits below a board capped at `max-h-[min(58dvh,640px)]` (HexBoard.jsx:75). It is covered by the fixed ResourceHUD (z-40, bottom 88px, ResourceHUD.jsx:21-23) and the fixed BottomNav (z-50, BottomNav.jsx:19). Nothing auto-scrolls it into view: there is no scrollIntoView or scrollTo anywhere in client/src.\n- **Every turn after the first roll:** gameStore.js:66 sets `lastRoll` on `diceRolled`. That adds the \"Last roll\" line (Board.jsx:573-577) and pushes the button about 32px lower.\n  - Standard board at 360x640"
+      }
+    ]
+  },
+  {
+    "id": "F25",
+    "severity": "medium",
+    "originalSeverity": "medium",
+    "status": "CONFIRMED",
+    "title": "The UI blocks playing a Knight before rolling, which the rules and engine allow",
+    "location": "client/src/pages/Board.jsx:1216,1241,1279-1282,1304; shared/gameLogic.js:1253-1255,1687-1691; tests/test-server-authority.js:233",
+    "detail": "DevCardPanel's `tradable` requires turnPhase==='main', gating Play and showing 'Roll the dice first.' The engine deliberately accepts dev cards in 'roll' and a test asserts pre-roll Knight must work, so players cannot knight the robber off their own hex before rolling.",
+    "evidence": "Board.jsx:1216 `const tradable = phase === 'playing' && isMyTurn && turnPhase === 'main';`; gameLogic.js:1689 `if (game.turnPhase !== 'roll' && game.turnPhase !== 'main')`; gameLogic.js:1255 `game.turnPhase = game.hasRolledThisTurn ? 'main' : 'roll';`.",
+    "reportedBy": [
+      "review:client-ux"
+    ],
+    "verification": [
+      {
+        "verdict": "CONFIRMED",
+        "severity": "medium",
+        "reasoning": "I read the code and ran a repro, and both agree with the finding. The client calls playDevCard from exactly one place, client/src/pages/Board.jsx:1244, inside DevCardPanel. That call is gated by `tradable`, defined at Board.jsx:1216 as `phase === 'playing' && isMyTurn && turnPhase === 'main'`. `play()` returns early when `!tradable` (line 1241). The per-card Play button is disabled through `isPlayable = cardType !== 'victoryPoint' && tradable && ...` (line 1304). In the 'roll' phase the panel shows 'Roll the dice first.' (line 1281). The only other control in the roll phase is the 'Roll the Dice' button (Board.jsx:594-596), so the client has no route to a dev card before the roll.\n\nThe engine allows it on purpose. gameLogic.js:1687-1691 accepts turnPhase 'roll' or 'main', and its comment says 'Cards are played before the roll (knight)'. moveRobber at gameLogic.js:1253-1255 puts the turn back to 'roll' when hasRolledThisTurn is false. tests/test-server-authority.js:233-237 asserts 'knight before the roll still allowed'. Official Catan rules let you play one development card at any time during your turn, including before rolling. So the UI breaks a rule the engine and its tests imple"
+      }
+    ]
+  },
+  {
+    "id": "F26",
+    "severity": "medium",
+    "originalSeverity": "medium",
+    "status": "CONFIRMED",
+    "title": "Most game events give no feedback (monopoly/knight losses, trade results, your turn, resources received, spectators)",
+    "location": "client/src/stores/gameStore.js:74-84,97-119",
+    "detail": "applyServerMessage drops resourcesReceived, resourcesDistributed, robberMoved, playerJoined/Disconnected/Reconnected, gameStarted, devCardPlayed, tradeAccepted/Declined/Cancelled, specialBuilding*, turnEnded; spectatorJoined has no case. Cards vanish with no explanation, proposers are not told outcomes, and nothing marks the start of your turn (no toast, vibrate or sound).",
+    "evidence": "gameStore.js:97-114 lists these cases ending in `return;`; gameStore.js:78-80 `case 'resourcesReceived': // Personal notification ... return;`; `grep spectatorJoined client/src` -> no matches; no navigator.vibrate or Notification usage.",
+    "reportedBy": [
+      "review:client-ux"
+    ],
+    "verification": [
+      {
+        "verdict": "CONFIRMED",
+        "severity": "medium",
+        "reasoning": "I reproduced the core claim: the client drops these events without telling the player anything. Two parts of the finding are overstated, so I'm confirming it with corrections.\n\n**What holds up**\n- **Dropped events:** `client/src/stores/gameStore.js:74-84` and `97-114` end with `return;` for `resourcesDistributed`, `resourcesReceived`, `robberMoved`, `playerJoined`, `playerDisconnected`, `playerReconnected`, `gameStarted`, `devCardPlayed`, `tradeProposed`, `tradeAccepted`, `tradeDeclined`, `tradeCancelled`, the `specialBuilding*` events and `turnEnded`.\n- **Spectators:** `spectatorJoined` has no case, so it hits the default branch. That branch only calls `console.warn` in dev builds. In production it is dropped. The server also never shows spectators to players: `spectatorCount` is only used for the slot cap at `party/server.js:301`.\n- **Monopoly:** victims get no explanation. `playDevCard` monopoly (`shared/gameLogic.js:1733-1743`) returns only `{success:true}`. The server broadcasts only `{type:'devCardPlayed', cardType, playerId}` (`server.js:499`), with no amounts, and the store drops it.\n- **Trade outcomes:** the proposer is never told who accepted or declined. The \"Your offer "
+      }
+    ]
+  },
+  {
+    "id": "F27",
+    "severity": "medium",
+    "originalSeverity": "medium",
+    "status": "CONFIRMED",
+    "title": "Nothing shows that a player or your own socket is offline",
+    "location": "party/server.js:86-96; client/src/pages/Lobby.jsx:143,155,183-194; client/src/pages/Board.jsx:642,661; client/src/App.jsx:351-357",
+    "detail": "The server never sets player.connected and the client ignores playerDisconnected, while treating `connected !== false` as online, so every row says 'Ready' and every dot is green. When the game stalls on a sleeping friend nobody can tell who. Board never receives `status`, so a dead own socket looks live and taps fail only after the 8 s timeout.",
+    "evidence": "Lobby.jsx:155 `<StatusBadge connected={player.connected !== false} />`; Board.jsx:642 `const connected = player.connected !== false;`; no player.connected writes in shared/gameLogic.js or party/server.js; App.jsx:351-357 Board props omit status.",
+    "reportedBy": [
+      "review:client-ux"
+    ],
+    "verification": [
+      {
+        "verdict": "CONFIRMED",
+        "severity": "medium",
+        "reasoning": "I reproduced this against the local server, and the code shows the same thing at every layer.\n\n1. **Server.** `party/server.js:86-96` (`onClose`) only broadcasts `{type:'playerDisconnected', playerName}`. The `reconnect` handler at `party/server.js:327` only broadcasts `playerReconnected`. Nothing ever writes a `connected` field onto a player object. I grepped `shared/`, `party/` and `client/src` for `connected\\s*:` and the only hit is a JSDoc comment in `PlayerAvatar.jsx:18`.\n\n2. **Client store.** `client/src/stores/gameStore.js:97-114` puts `playerDisconnected` and `playerReconnected` in the \"handled via gameState tick\" list and just returns. No toast and no state change. The gameState tick never carries any connection info, so the event is effectively dropped.\n\n3. **UI.**\n   - `Lobby.jsx:143` and `Lobby.jsx:155` pass `player.connected !== false`.\n   - `Board.jsx:642` sets `const connected = player.connected !== false;`.\n   - The field is always `undefined`, so every player shows as connected: 'Ready' badge, green dot.\n\n4. **Own socket.** `useRoom` returns `status` (`useRoom.js:19,56`). App uses it only for the reconnect effect and for `ConnectingCard`, which renders only while `"
+      }
+    ]
+  },
+  {
+    "id": "F17",
+    "severity": "low",
+    "originalSeverity": "medium",
+    "status": "CONFIRMED",
+    "title": "Player counts outside the official range use unchanged rules: 2p games take about 1.7x as many own turns to win, and the 5-6 board is allowed with 2-4 players",
+    "location": "shared/gameLogic.js:938-945 (startGame accepts 2 players), 789 (MAX_PLAYERS 6, no minimum for isExtended), 2053 (SBP only when >4), 1088-1124; README.md:12 ('2-6 players')",
+    "detail": "Base Catan is for 3-4 and the extension for 5-6. The app allows 2p with the standard board, robber, trading and 10 VP target unchanged: each player collects on half as many rolls, the only trading partner gains by refusing so acceptance collapses, and the robber always hits the same player. It also lets 2-4 players use the 30-hex board where SBP is silently off. Probably a deliberate simplification for a friend group, but the balance assumptions do not hold.",
+    "evidence": "/tmp/playtest-2p-standard-duel/sim.mjs: 2p winner own-turns-to-win mean=37.9 (p50 37) vs 4p 22.2; trade acceptance 20% vs 52%; stolen-from/player 8.1 vs 5.1. Live run-2026-11-30T05-54-44-uykw: Ada won on own turn 23/53/50/58; bank:player trades 105:11. /tmp/playtest-rules/08-setup.mjs: `2p game allowed? playing order 0,1,1,0`, `3p on 5-6 extension board allowed? playing order 0,1,2,2,1,0`.",
+    "reportedBy": [
+      "play:2p-standard-duel",
+      "audit:rules"
+    ],
+    "verification": [
+      {
+        "verdict": "CONFIRMED",
+        "severity": "low",
+        "reasoning": "The code facts are right, but the finding overstates the harm.\n\n**Confirmed from code and repro:**\n- `startGame` only rejects fewer than 2 players (shared/gameLogic.js:943), so a 2-player game starts on the standard board.\n- The rules don't change with player count: the win check is a hard-coded `totalVP >= 10` (gameLogic.js:2436), and the robber and trading work the same way.\n- `createGame` sets a maximum of 6 players for the extended board but no minimum (gameLogic.js:789), so 2, 3 or 4 players can start on the 30-hex board.\n- The Special Building Phase only runs when `game.isExtended && game.players.length > 4 && game.enableSpecialBuild` (gameLogic.js:2053). On a 3-player extended game with it enabled, ending a turn goes straight to the next player's roll.\n- The client allows the same thing: Lobby.jsx:23 `canStart = isHost && players.length >= 2`. The README says \"2–6 players\".\n\n**Why I lowered the severity to low:**\n1. It is a deliberate, documented feature. The README, the Lobby start check and the server all agree on 2–6 players. Nothing crashes, corrupts state or gets stuck: all 60 of 60 simulated 2-player games finished.\n2. The headline number is misleading. Needing 1.7x as"
+      }
+    ]
+  },
+  {
+    "id": "F20",
+    "severity": "low",
+    "originalSeverity": "medium",
+    "status": "CONFIRMED",
+    "title": "Year of Plenty picks can be held across the roll and the 7-discard, picked during discard/robber phases, and are silently lost at endTurn",
+    "location": "shared/gameLogic.js:1729-1731 (sets yearOfPlentyPicks=2), 1754-1780 (no turnPhase check), 2048 (endTurn zeroes picks), 2124",
+    "detail": "The card should give 2 resources immediately. The engine only sets a counter, so a player can play it before rolling, then pick after seeing production, dodging the 7-discard with a 7-card hand. Picks are accepted in 'discard' and 'robber' phases and are thrown away if the turn ends. Road Building played pre-roll is similarly deferred until 'main'.",
+    "evidence": "/tmp/playtest-rules/07-devcard-timing.mjs: (B) `YoP before roll -> picks pending 2`, `rolled 7; turnPhase robber discardingPlayers []`, `pick during robber phase -> { success: true } ... hand total 9 (official: must discard 4)`; (C) `endTurn with 2 picks pending -> picks now 0`; (D) `active player picks during discard phase: { success: true }`.",
+    "reportedBy": [
+      "audit:rules"
+    ],
+    "verification": [
+      {
+        "verdict": "CONFIRMED",
+        "severity": "low",
+        "reasoning": "The engine behaviour is real and the server enforces nothing extra. playDevCard allows Year of Plenty in both the 'roll' and 'main' phases (gameLogic.js:1689). The YoP case only sets a counter (1729-1731). yearOfPlentyPick checks the player, that it is their turn, the remaining count and the resource key, but never game.turnPhase (1754-1780). rollDice ignores pending picks (1037). endTurn sets yearOfPlentyPicks to 0 without granting anything (2048). The server handlers at party/server.js:492-517 pass straight through to the engine, and validate.js:161-167 only checks payload shape. So a crafted WebSocket client can play YoP before rolling, see the dice result, skip the 7-discard and pick later (including during the discard or robber phase), or end the turn and lose the picks. Road Building played before the roll can't place roads until 'main', because canPlayerBuildNow needs turnPhase === 'main' (2124).\n\nThe shipped PWA can't reach any of this, so I'm lowering the severity. DevCardPanel only lets you play a card when turnPhase === 'main' (client/src/pages/Board.jsx:1216, guarded again at 1241), so the UI never offers YoP before the roll. Once picks are pending, YearOfPlentyPicker o"
+      }
+    ]
+  },
+  {
+    "id": "F28",
+    "severity": "low",
+    "originalSeverity": "low",
+    "status": "CONFIRMED",
+    "title": "Existing Longest Road tests assert the over-counted length or use >= bounds, so a correct fix turns test 2.2 red",
+    "location": "tests/test-longest-road-rigorous.js:205-227 (2.2), 284-312 (2.4), 314-335 (2.5)",
+    "detail": "Test 2.2 places e_0_0_1 and e_1_0_4 (the same physical edge) and asserts roadLength >= 5, though the true longest route is 4; it passes only because of F05. Tests 2.4 and 2.5 use >= bounds that accept any over-count. A developer fixing F05 may be pushed to revert by the failing test.",
+    "evidence": "/tmp/playtest-4p-standard-all-styles/test22.mjs: `e_0_0_1 equivalents: [ { q: 0, r: 0, dir: 1 }, { q: 1, r: 0, dir: 4 } ]`, `engine roadLength 5 oracle 4`. Suite against the validated patch: `Tests Passed: 38 / Tests Failed: 1` (2.2, `Multi-hex road length: 4`). Original engine: `Forked road length: 6`, `Circle + branch road length: 7`.",
+    "reportedBy": [
+      "play:4p-standard-all-styles"
+    ],
+    "verification": [
+      {
+        "verdict": "CONFIRMED",
+        "severity": "low",
+        "reasoning": "I could not refute this one. Test 2.2 asserts a road length that no correct engine can produce.\n\n**Test 2.2 is wrong.** It places six edge keys (tests/test-longest-road-rigorous.js:213-221). Two of them are the same physical edge: `getEquivalentEdges(0,0,1)` returns `(1,0,4)` (shared/gameLogic.js:592-593), and the test's own comment says so (\"Left edge of (1,0) = right edge of (0,0)\"). That leaves 5 real edges that form a tree with vertex degrees 1,1,1,2,2,3. A road that uses each edge at most once can cover at most 4 of them, so the true answer is 4. The test asserts `roadLength >= 5` (line 226). It only passes because the engine over-counts. In `calculateRoadLength`'s `dfs` (gameLogic.js:2223-2250), every recursion level looks for roads at both ends of the current edge. That lets the \"path\" branch at a fork (F05), and the engine reports 5.\n\n**A correct fix turns the suite red.** Swapping in the patched trail-DFS engine and changing nothing else, the suite drops from 39/0 to 38 passed / 1 failed. The only failure is 2.2 (\"Multi-hex road length: 4\").\n\n**Tests 2.4 and 2.5 are loose but do not fail.**\n- 2.4: the network is a tree of 6 edges whose longest road is 5. The engine says 6,"
+      }
+    ]
+  },
+  {
+    "id": "F29",
+    "severity": "low",
+    "originalSeverity": "low",
+    "status": "CONFIRMED",
+    "title": "Server defaults enableSpecialBuild to true while the UI and lobby default to false",
+    "location": "party/validate.js:137; party/server.js:250; shared/gameLogic.js:783; client/src/components/landing/CreateExpeditionForm.jsx:9,21; client/src/pages/Lobby.jsx:21; playtest/lib/runner.js:39",
+    "detail": "Any client omitting the flag (scripts, older clients, the harness default) gets SBP on, which is exactly the mode that freezes the real UI (F02). All defaults should agree, and false is the safe value until an SBP UI ships.",
+    "evidence": "validate.js:137 `enableSpecialBuild: optionalBool(p.enableSpecialBuild, 'enableSpecialBuild', true)`; server.js:250 `enableSpecialBuild = true`; gameLogic.js:783 `enableSpecialBuild = true`; CreateExpeditionForm.jsx:9 `useState(false)`; Lobby.jsx:21 `game?.enableSpecialBuild ?? false`.",
+    "reportedBy": [
+      "play:5p-extended-sbp-on",
+      "play:6p-extended-sbp-on",
+      "play:6p-extended-sbp-off"
+    ],
+    "verification": [
+      {
+        "verdict": "CONFIRMED",
+        "severity": "low",
+        "reasoning": "The defaults do disagree. When a createGame payload leaves out enableSpecialBuild, three layers turn it on:\n- party/validate.js:137 calls `optionalBool(p.enableSpecialBuild, 'enableSpecialBuild', true)`. optionalBool at validate.js:58-60 returns the fallback when the value is undefined.\n- party/server.js:250 destructures with the default `enableSpecialBuild = true`.\n- shared/gameLogic.js:783 has the default `enableSpecialBuild = true`.\n\nOn the UI side, CreateExpeditionForm.jsx:9 uses `useState(false)`, and Lobby.jsx:21 falls back to `?? false`. I reproduced this against the engine, the validator and the running local server. The verified harness default is playtest/lib/runner.js:39 (`enableSpecialBuild = true`).\n\nLow is the right severity, and it might even be overstated, for three reasons:\n1. The real UI never relies on the server default. CreateExpeditionForm.jsx:18-22 always sends an explicit boolean (`extended ? specialBuild : false`), and App.jsx:150 forwards it unchanged. Browser users only get SBP if they switch it on with the visible toggle at CreateExpeditionForm.jsx:45-53. That means the F02 freeze can be reached through the UI no matter which default the server uses.\n2. "
+      }
+    ]
+  },
+  {
+    "id": "F30",
+    "severity": "low",
+    "originalSeverity": "low",
+    "status": "CONFIRMED",
+    "title": "Extended harbors are 6 generic + 1 wool instead of the official 5 generic + 2 wool",
+    "location": "shared/gameLogic.js:252-268 (PORT_POSITIONS_EXTENDED)",
+    "detail": "All 11 harbor positions are valid single coastal edges with no shared corners, and ratio logic is correct, but the official 5-6 extension adds one 3:1 and one wool 2:1 to the base set. Terrain mix and 28 tokens match the extension. One reporter could not verify against the rulebook online. Small balance difference; no 2:1 port was used in live 6p games.",
+    "evidence": "repro-extended-components.mjs / devdeck-and-ports.mjs / 05-devdeck.mjs: `extended ports 11 {\"GENERIC\":6,\"GRAIN\":1,\"ORE\":1,\"WOOL\":1,\"BRICK\":1,\"LUMBER\":1}`; `ports not on a single coastal edge: 0`. 6p live bank trades: 16x 4:1 + 1x 3:1, 28x 4:1 + 19x 3:1.",
+    "reportedBy": [
+      "play:5p-extended-sbp-on",
+      "play:6p-extended-sbp-on",
+      "play:6p-extended-sbp-off",
+      "audit:rules"
+    ],
+    "verification": [
+      {
+        "verdict": "CONFIRMED",
+        "severity": "low",
+        "reasoning": "I reproduced this and checked it against the official rulebook. The finding holds.\n\n1) Code: shared/gameLogic.js:252-268 (PORT_POSITIONS_EXTENDED) hard-codes 11 ports. Six are GENERIC (lines 254, 258, 260, 263, 266, 267). BRICK, LUMBER, WOOL, GRAIN and ORE appear once each. createGame (shared/gameLogic.js:788 and 842-847) copies this array straight into the game state without changing any type.\n\n2) Repro: /tmp/playtest-verify-F30/ports.mjs imports gameLogic.js and counts port types on real createGame() boards.\n\n3) Official rules: I downloaded the CATAN 5-6 Player Extension base-game rulebook from catan.com and extracted its text with macOS PDFKit. Under \"Game Components\" it lists \"4 small frame pieces (2 plain shore, 1 generic 3:1 harbor, 1 wool 2:1 harbor)\". Setup says \"Place the 2:1 wool harbor frame piece between the '3-3' joint\" and \"Place the 3:1 harbor frame piece between the '5-5' joint\", then \"Take the 11 harbor pieces ... and randomly place them\". The 4-player game has 4 generic and 5 specific harbors, so the official 5-6 set is 5 generic (3:1), 2 wool (2:1), and one each of brick, lumber, grain and ore. ClubCatan has 6 generic and 1 wool, so one wool 2:1 harbor has been r"
+      }
+    ]
+  },
+  {
+    "id": "F31",
+    "severity": "low",
+    "originalSeverity": "low",
+    "status": "CONFIRMED",
+    "title": "The 'turnEnded' event after SBP names the last SBP builder instead of the player whose turn ended",
+    "location": "party/server.js:608-612",
+    "detail": "When the last slot calls endSpecialBuild, the server broadcasts turnEnded with the caller's id, unlike the regular endTurn path (server.js:596). The client ignores turnEnded today, so nothing visible breaks yet.",
+    "evidence": "server.js:608-612: `if (result.specialBuildingPhaseEnded) { this.broadcast({ type: 'specialBuildingPhaseEnded' }); this.broadcast({ type: 'turnEnded', playerId }); }`. 5p game 1: Eve ends her turn at n=702, SBP ends with Dee's endSpecialBuild at n=706, so turnEnded would name Dee.",
+    "reportedBy": [
+      "play:5p-extended-sbp-on"
+    ],
+    "verification": [
+      {
+        "verdict": "CONFIRMED",
+        "severity": "low",
+        "reasoning": "I reproduced it, and the code shows the same thing. In `party/server.js`, `endSpecialBuild` takes `playerId` from the calling connection (`requirePlayer(conn)`). When the engine reports `specialBuildingPhaseEnded`, the server broadcasts `{type:'turnEnded', playerId}` with that same id (lines 610-612). In `shared/gameLogic.js:2091-2104`, SBP ends when the caller is the seat just before the turn owner (`(playerIndex+1)%n === currentPlayerIndex`). So the caller is never the turn owner. SBP only runs with more than 4 players (gameLogic.js:2053), so the id is wrong every time SBP closes.\n\nThe regular path (server.js:596) sends the id of the player whose turn ended. The SBP-start path (server.js:589-594) sends `specialBuildingPhaseStarted` instead of `turnEnded`. So for any turn that goes through SBP, the only `turnEnded` broadcast names the last builder.\n\nLow severity is right. The client ignores the event: `client/src/stores/gameStore.js:113` lists `case 'turnEnded': return;`, and the UI updates from the `gameState` broadcast that follows. Nothing in `playtest/lib` reads it either. No state is wrong and nothing visible breaks; it only matters if something starts reading `turnEnded.play"
+      }
+    ]
+  },
+  {
+    "id": "F32",
+    "severity": "low",
+    "originalSeverity": "low",
+    "status": "CONFIRMED",
+    "title": "Misleading 'You do not have this card' error for a card the player owns but bought this turn or in SBP",
+    "location": "shared/gameLogic.js:1700-1704",
+    "detail": "playDevCard only looks in developmentCards, so a card in newDevCards gets 'You do not have this card' rather than 'playable next turn'. Combined with F10 players will think the server lost their card.",
+    "evidence": "repro-sbp-devcard.mjs: `newDevCards= [ 'knight' ]` followed by `playDevCard -> { success: false, error: 'You do not have this card' }`.",
+    "reportedBy": [
+      "play:6p-extended-sbp-on"
+    ],
+    "verification": [
+      {
+        "verdict": "CONFIRMED",
+        "severity": "low",
+        "reasoning": "The engine behaviour is real and I reproduced it. At shared/gameLogic.js:1700-1704, playDevCard only searches `player.developmentCards.indexOf(cardType)`. A card that is only in `newDevCards` (bought this turn, line 1653) gets the same 'You do not have this card' error as a card the player never owned. The code comment at line 1700 says \"Can't play cards bought this turn\", but nothing gives a matching message. party/server.js:504 passes result.error straight through in the ack.\n\nThe impact claim, that players will think the server lost their card, does not hold for the shipped UI. In client/src/pages/Board.jsx, DevCardPanel draws a Play button only for `owned` cards (developmentCards, lines 1302-1322). Cards in `newDevCards` are drawn at lines 1327-1348 with a \"Locked · next turn\" badge and no Play button. Board.jsx:1244 is the only client call to playDevCard. So a human using the real client cannot trigger this error for a locked card. Only bots or custom WebSocket clients will ever see it.\n\nIn the F10 case (a card bought during SBP stays locked through the buyer's next turn), the confusing part a player sees is the \"Locked · next turn\" badge being wrong, not this error string. Th"
+      }
+    ]
+  },
+  {
+    "id": "F33",
+    "severity": "low",
+    "originalSeverity": "low",
+    "status": "CONFIRMED",
+    "title": "An open trade offer can still be accepted after the proposer moves into the robber phase",
+    "location": "shared/gameLogic.js:1927-1946 (respondToTrade has no turnPhase check)",
+    "detail": "proposeTrade requires 'main', but the offer stays open if the proposer then plays a Knight, and others can accept it during the robber move.",
+    "evidence": "/tmp/playtest-rules/06-domestic-trade.mjs: `knight after proposing: { success: true } turnPhase robber`, `P1 accepts during robber phase: { success: true, traded: true }`.",
+    "reportedBy": [
+      "audit:rules"
+    ],
+    "verification": [
+      {
+        "verdict": "CONFIRMED",
+        "severity": "low",
+        "reasoning": "I reproduced this with my own engine script and the code confirms it. In shared/gameLogic.js, proposeTrade only allows offers in turnPhase 'main' (lines 1895-1897). playDevCard allows a Knight in 'main' (lines 1689-1691), then sets game.turnPhase = 'robber' (line 1721) without clearing game.tradeOffer. respondToTrade (lines 1927-1991) checks that an offer exists, that the responder is not the proposer, and the resources on both sides. It never checks turnPhase, so an accept during the robber phase goes through. The server wrapper adds no phase check either: party/server.js:548-562 calls GameLogic.respondToTrade directly. On the client, shouldShowTradeDialog (client/src/lib/game-ui.js:54-59) only looks at tradeOffer, the seat and an earlier decline. So the other players still see the Accept dialog while the robber move is pending. Bank trades do reject in this phase ('Cannot trade now'), so the two kinds of trade behave differently. Nothing is corrupted or stuck: the robber can still be moved afterwards and the game goes back to 'main'. Both sides agreed to the trade, so the only real effect is the timing. Resources can change hands in the middle of a robber move, which can change w"
+      }
+    ]
+  },
+  {
+    "id": "F34",
+    "severity": "low",
+    "originalSeverity": "low",
+    "status": "CONFIRMED",
+    "title": "Message types named after Object.prototype members get no ack, and '__proto__' throws out of onMessage",
+    "location": "party/server.js:109-113; party/validate.js:189-200",
+    "detail": "HANDLERS and VALIDATORS are plain object literals, so 'constructor', 'toString', '__proto__' and 'hasOwnProperty' pass the 'Unknown message type' guard. Inherited functions run with no ack, and for '__proto__'/'hasOwnProperty' validate() throws a TypeError outside the try. No state corruption and sockets stayed open, but it breaks the every-ackId-gets-an-ack contract that the validate.js comment claims.",
+    "evidence": "live-probes.out: `TIMEOUT: [setup|roll|main|robber|discard] type __proto__` and `type constructor` (10 of 228 probes; sockets all open). repro-proto-types.mjs: `validate(\"constructor\") -> {\"ok\":true,\"payload\":{}}`, `validate(\"__proto__\") THREW TypeError: v is not a function`, `HANDLERS[\"toString\"] truthy? true function`.",
+    "reportedBy": [
+      "play:4p-standard-chaos"
+    ],
+    "verification": [
+      {
+        "verdict": "CONFIRMED",
+        "severity": "low",
+        "reasoning": "I reproduced this both against the module directly and on the live local server. `HANDLERS` (party/server.js:245) and `VALIDATORS` (party/validate.js:132) are plain object literals. The guard at party/server.js:109-110 (`const handler = HANDLERS[type]; if (!handler) ...`) and the matching guard in `validate()` (party/validate.js:192-193) are both truthy lookups with no own-property check, so inherited Object.prototype members get past them.\n\n- **`constructor` and `toString`:** `validate()` returns ok. The inherited function then runs as the handler (`Object(sender)`, or `Object.prototype.toString`). It has no side effect and sends no ack.\n- **`__proto__`:** `VALIDATORS.__proto__` is `Object.prototype`, which is truthy but not callable, so `v(p)` throws a TypeError.\n- **`hasOwnProperty`, `valueOf`, `isPrototypeOf` and similar:** these are called with an undefined `this`, so they throw a TypeError too.\n\n`validate()` rethrows anything that is not a ValidationError (validate.js:197-198). `onMessage` calls `validate()` at server.js:112, before the try block that starts at line 114, so the error escapes `onMessage` and no ack is sent.\n\nNone of these paths changes state. Constructor and t"
+      }
+    ]
+  },
+  {
+    "id": "F35",
+    "severity": "low",
+    "originalSeverity": "low",
+    "status": "CONFIRMED",
+    "title": "Out-of-turn rejections use different wording depending on the action",
+    "location": "shared/gameLogic.js:1321-1322,1541-1542,1589-1590,1637-1638 (canPlayerBuildNow) vs 1844-1846,1891-1893",
+    "detail": "Building and buying say 'Cannot build now'/'Cannot buy now' while trades and dev cards say 'Not your turn'; canPlayerBuildNow merges 'not your turn' and 'wrong phase' into one less clear message.",
+    "evidence": "live-probes.out [roll]: `other placeRoad Ran1 Cannot build now`, `other buyDevCard Ran1 Cannot buy now`, `other bankTrade 4:1 Ran1 Not your turn`, `other playDevCard knight Ran1 Not your turn`.",
+    "reportedBy": [
+      "play:4p-standard-chaos"
+    ],
+    "verification": [
+      {
+        "verdict": "CONFIRMED",
+        "severity": "low",
+        "reasoning": "I reproduced it directly against shared/gameLogic.js, and the code confirms it. Placing roads, settlements and cities, and buying dev cards, all go through canPlayerBuildNow (gameLogic.js:2119-2134). That check returns a plain boolean, so the callers can only say 'Cannot build now' (lines 1321-1322, 1541-1542, 1589-1590) or 'Cannot buy now' (1637-1638). They give that message whether the problem is the wrong player or the wrong phase. bankTrade (1844-1849), proposeTrade (1891-1896) and playDevCard (1683-1684) check turn and phase separately. They answer 'Not your turn' first and then 'Cannot trade now' or 'Cannot play a card now'.\n\nSome context that keeps this at low, or even nit. The merged check is deliberate: during the special building phase a player who is not the current player is allowed to build (line 2129). So 'Not your turn' would be the wrong message there, and 'Cannot build now' is still accurate. The board UI also only accepts vertex and edge clicks on your own turn (client/src/pages/Board.jsx:350-351), so in normal play a player rarely sees the out-of-turn build message. It mostly shows up through raw WebSocket calls or race conditions. The error reaches the user as a"
+      }
+    ]
+  },
+  {
+    "id": "F36",
+    "severity": "low",
+    "originalSeverity": "low",
+    "status": "CONFIRMED",
+    "title": "Harness: several probes are stopped by an earlier guard, so the rule they target is never tested",
+    "location": "playtest/lib/runner.js:186-187,206-212",
+    "detail": "'late shuffleBoard' and 'restart started game' are sent by the current player, usually not the host, and fail the host check (server.js:338/352) before the phase guard. 'settle occupied vertex' can fire outside main and fails on canPlayerBuildNow. Rejection counts as pass, giving false confidence.",
+    "evidence": "All 45 probe rejections tallied: late shuffleBoard -> 'Only host can shuffle the board' 6/6; restart started game -> 'Only host can start the game' 2/4; settle occupied vertex -> 'Cannot build now' 3/6 (only 3/6 reached 'Location occupied').",
+    "reportedBy": [
+      "play:4p-standard-competitive"
+    ],
+    "verification": [
+      {
+        "verdict": "CONFIRMED",
+        "severity": "low",
+        "reasoning": "The finding is right about how the harness is built, but \"the rule they target is never tested\" goes too far. The targeted rule is reached some of the time, just not most of it.\n\nHow the code behaves:\n1. **'restart started game' and 'late shuffleBoard'** (playtest/lib/runner.js:186-187) are always sent by `current`, the player whose turn it is. Only `bots[0]` is host (runner.js:92). In party/server.js, both handlers check `isHost` (lines 338 and 352) before they call GameLogic. So the phase guards in GameLogic are only reached when the current player happens to be the host:\n   - startGame: 'Game already started', shared/gameLogic.js:939-941\n   - shuffleBoard: 'Can only shuffle before game starts', shared/gameLogic.js:976-978\n2. **'settle occupied vertex'** (runner.js:206-212) only requires `view.phase === 'playing'`, not `turnPhase === 'main'`. When `turnPhase` is roll or robber, `placeSettlement` stops at `canPlayerBuildNow` (gameLogic.js:1321-1322, defined at 2119-2134). It never reaches the 'Location occupied' check in `canPlaceSettlement` (gameLogic.js:1281).\n3. **The probe check** at runner.js:221 only tests `res.ok`. It never looks at which error came back, so a rejection fro"
+      }
+    ]
+  },
+  {
+    "id": "F37",
+    "severity": "low",
+    "originalSeverity": "low",
+    "status": "CONFIRMED",
+    "title": "After Road Building the UI never says roads are free or how many remain",
+    "location": "client/src/pages/Board.jsx:555,1151-1155,1245",
+    "detail": "game.freeRoads is never read in the client. The panel closes, TurnCard says 'Your move', the card text promises 'next two taps' though each road needs tap plus Confirm, and ending the turn early loses the roads without warning.",
+    "evidence": "`grep -rn freeRoads client/src` -> NONE; Board.jsx:1153 body: 'Place two roads for free on your next two taps.'",
+    "reportedBy": [
+      "review:client-ux"
+    ],
+    "verification": [
+      {
+        "verdict": "CONFIRMED",
+        "severity": "low",
+        "reasoning": "I read the cited code and reproduced the behaviour; I could not refute it.\n\n1. The client never reads `freeRoads`. Running `grep -rn freeRoads client/` (excluding node_modules) returns nothing. The server does send the value: `getPlayerView` (shared/gameLogic.js:2465-2501) spreads `...game`, and my repro shows `view.freeRoads = 2`. The client just ignores it.\n\n2. The status text has no Road Building state. TurnCard (Board.jsx:549-555) shows 'Move the robber', 'Tap Confirm to build the road' when a build is pending, or 'Your move'. Nothing mentions free roads or how many are left.\n\n3. The panel closes after the card is played. Board.jsx:1245 calls `onClose()` for `roadBuilding` (and `knight`), so the card's own text is no longer visible.\n\n4. The card text is wrong about the steps. Board.jsx:1153 says 'Place two roads for free on your next two taps.' But tapping an edge only sets `pendingBuild` (Board.jsx:191-205); the road is placed only when Confirm calls `placeRoad` (Board.jsx:267-276). So each road takes a tap plus Confirm. Also, 'Tap Confirm to build the road' never says the road is free.\n\n5. Ending the turn early silently loses the remaining free roads. `endTurn` sets `game.fre"
+      }
+    ]
+  },
+  {
+    "id": "F38",
+    "severity": "low",
+    "originalSeverity": "low",
+    "status": "CONFIRMED",
+    "title": "Discard dialog can be submitted twice and its title is wrong for non-rollers",
+    "location": "client/src/pages/Board.jsx:487-496,1745,1785",
+    "detail": "Confirm has no in-flight guard, so a double tap sends discardCards twice and shows an error toast after success. 'You rolled into a 7' is shown to every discarder, and those waiting see '<name> is planning' with no list of who is still discarding.",
+    "evidence": "Board.jsx:1785 `<Button disabled={!canSubmit} onClick={() => onSubmit(picks)}>Confirm</Button>`; gameLogic.js:1143-1146 rejects the second call.",
+    "reportedBy": [
+      "review:client-ux"
+    ],
+    "verification": [
+      {
+        "verdict": "CONFIRMED",
+        "severity": "low",
+        "reasoning": "I reproduced all three parts of the finding, either over the WebSocket protocol or directly from the code.\n\n1) Double submit. The Confirm button at client/src/pages/Board.jsx:1785 is `<Button disabled={!canSubmit} onClick={() => onSubmit(picks)}>`. `canSubmit` (line 1740) only checks `total === required`. There is no busy or in-flight state. The Button primitive (client/src/components/ui/Button.jsx) passes onClick straight through and has no guard of its own. The onSubmit handler at Board.jsx:491-494 calls `client.call('discardCards', …)` on every tap and sends any rejection to `pushNotification(err.message)`. `partykit-client.js` `call()` sends a new ackId each time and does not de-duplicate. The dialog only closes when the gameState broadcast arrives and `myDiscardInfo` (lines 94-97) becomes null. So a second tap that lands within one round trip sends a second discardCards. On the server, gameLogic.js applies the first discard synchronously. The second call is then rejected: at 1139-1141 with 'No discard in progress' if this was the last discarder, otherwise at 1143-1146 with 'You do not need to discard'. The client shows that rejection as an error toast after the discard has alr"
+      }
+    ]
+  },
+  {
+    "id": "F39",
+    "severity": "low",
+    "originalSeverity": "low",
+    "status": "CONFIRMED",
+    "title": "Game-over standings colour players by rank, not seat",
+    "location": "client/src/pages/Board.jsx:1676-1694",
+    "detail": "The badge uses factionBgForSeat(i) where i is the rank, so the winner is always red and colours do not match the board. The overlay also hides the final board and its only button wipes the session.",
+    "evidence": "Board.jsx:1689-1694: `{ranked.map((p, i) => ( ... factionBgForSeat(i) ...`",
+    "reportedBy": [
+      "review:client-ux"
+    ],
+    "verification": [
+      {
+        "verdict": "CONFIRMED",
+        "severity": "low",
+        "reasoning": "I confirmed this from the code and with a Node repro that uses the real helper. All three parts of the claim hold.\n\n1. Colours follow rank instead of seat. GameOverOverlay (client/src/pages/Board.jsx:1675-1700) sorts a copy of `players` by victoryPoints and then calls `factionBgForSeat(i)`, where `i` is the position in the sorted list. Everywhere else in the UI, a player's index in the `players` array is their seat colour:\n   - The scoreboard maps the index to a seat before sorting, `.map((p, seat) => ({ ...p, seat }))` at Board.jsx:1461, and then calls `factionBgForSeat(player.seat)` at Board.jsx:1519.\n   - The pips use `seat={i}` on the unsorted array at Board.jsx:332.\n   - HexBoard colours pieces with `FACTION_COLORS[ownerIndex]` at HexBoard.jsx:412/447/491/519.\n   So the winner's badge is always red (rank 0), and colours only match the board when VP order happens to equal seat order.\n\n2. The overlay hides the board. It is `fixed inset-0 z-50` with `bg-on-surface/60 backdrop-blur-sm` (Board.jsx:1682). It is shown whenever `phase === 'finished'` (Board.jsx:471-478) and has no way to dismiss it.\n\n3. The only button wipes the session. It calls `onLeave` (Board.jsx:1704), which is A"
+      }
+    ]
+  },
+  {
+    "id": "F40",
+    "severity": "low",
+    "originalSeverity": "low",
+    "status": "CONFIRMED",
+    "title": "Tapping the board during roll phase creates a ghost build that hides the Roll button",
+    "location": "client/src/pages/Board.jsx:170,201,350-351,594",
+    "detail": "Vertex/edge handlers are active in 'roll' and 'specialBuild'. A stray tap creates pendingBuild, which hides 'Roll the Dice', and Confirm returns 'Cannot build now'; the user must find Reset.",
+    "evidence": "Board.jsx:170 `if (turnPhase === 'robber' || turnPhase === 'discard') return;`; Board.jsx:594 `{isMyTurn && phase === 'playing' && turnPhase === 'roll' && !hasPending ? (<Button ...>Roll the Dice</Button>)`",
+    "reportedBy": [
+      "review:client-ux"
+    ],
+    "verification": [
+      {
+        "verdict": "CONFIRMED",
+        "severity": "low",
+        "reasoning": "I reproduced this by rendering the real Board.jsx (bundled with esbuild, preact/compat, a small DOM shim) on top of real gameLogic state in the playing phase with turnPhase 'roll'. I sent click events to the actual EdgeHit and VertexHit overlays.\n\nThe code matches the finding:\n- Board.jsx:350-351 passes onVertexClick and onEdgeClick to HexBoard unless turnPhase is 'robber' or 'discard', so they stay active during 'roll'.\n- Board.jsx:170 and :201 only return early for robber or discard. Any other tap sets pendingBuild (:173/:181/:202).\n- The useEffect at :103-106 that clears pendingBuild depends only on phase, currentIndex and spectator, not turnPhase, so the ghost stays until the user clears it.\n- hasPending is !!pendingBuild (:305). The Roll button needs !hasPending (:594), so it disappears and Confirm/Reset show instead (:580).\n- The status line reads \"Tap Confirm to build the road/city\" (:551-553), which is misleading before a roll.\n- On the server, canPlayerBuildNow (gameLogic.js:2120-2135) needs turnPhase === 'main' for the current player, so Confirm fails with 'Cannot build now' (gameLogic.js:1322/1542/1590).\n- HexBoard.jsx:149-176 draws a hit target over every edge and every"
+      }
+    ]
+  },
+  {
+    "id": "F41",
+    "severity": "low",
+    "originalSeverity": "low",
+    "status": "CONFIRMED",
+    "title": "Server features with no UI (chat, board shuffle), own hidden VP not shown, and the player strip overflows at 5-6 players",
+    "location": "client/src/stores/gameStore.js:90-93; party/server.js:348-360,647-659; client/src/pages/Board.jsx:330-334,641,652,1518",
+    "detail": "Chat messages are stored but never rendered or sent; shuffleBoard is never called; PlayerPip and StatusPanel show only public VP so you never see your own true score; with 6 players the pip strip is about 568px wide in a ~343px row and the current player is not scrolled into view.",
+    "evidence": "`grep -rn shuffleBoard client/src` -> NONE; `grep -rn chatMessage client/src` -> only gameStore.js:90-92; Board.jsx:652 `style={{ minWidth: 88 }}`; me.hiddenVictoryPoints is in the view (gameLogic.js:2492).",
+    "reportedBy": [
+      "review:client-ux"
+    ],
+    "verification": [
+      {
+        "verdict": "CONFIRMED",
+        "severity": "low",
+        "reasoning": "I tried to refute all four parts of F41. Each one holds up, either by running it against the local server or by reading the code.\n\n1. Chat: the server side works. party/server.js:647-659 broadcasts every chatMessage, and party/validate.js:183 validates it. In the client, the only reference is the store reducer at gameStore.js:16 and :90-92, which appends to chatMessages. No component ever reads chatMessages, and nothing calls send or call with 'chatMessage'. I listed every call('...') in client/src and chat is not among them. The server also never persists chat, so it is not in gameState.\n\n2. Board shuffle: party/server.js:348-360 and gameLogic.js:975 work, and only the host can trigger it while the game is waiting. In the client, the only reference is the store case at gameStore.js:101 for 'boardShuffled'. Lobby.jsx has no call at all and there is no shuffle or reroll button. The feature cannot be reached from the UI.\n\n3. Own hidden VP: getPlayerView (gameLogic.js:2492) sends your own hiddenVictoryPoints. Yet PlayerPip (Board.jsx:641), the StatusPanel ranking (:1462), PlayerScoreRow (:1518) and the finish list (:1677/:1700) all read only player.victoryPoints. Nothing in client/src"
+      }
+    ]
+  }
+]

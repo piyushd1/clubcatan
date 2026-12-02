@@ -61,12 +61,17 @@ logSection('COVERAGE — every server handler has a validator');
     'createGame', 'joinGame', 'joinAsSpectator', 'reconnect',
     'startGame', 'shuffleBoard', 'rollDice', 'discardCards', 'moveRobber',
     'placeSettlement', 'placeRoad', 'upgradeToCity', 'buyDevCard', 'playDevCard',
-    'yearOfPlentyPick', 'bankTrade', 'proposeTrade', 'respondToTrade', 'cancelTrade',
+    'bankTrade', 'proposeTrade', 'respondToTrade', 'cancelTrade',
     'endTurn', 'endSpecialBuild', 'getPlayersOnHex', 'chatMessage', 'ping', 'leaveGame',
   ];
   for (const h of handlers) assert(typeof VALIDATORS[h] === 'function', `validator exists for ${h}`);
   rejects('advanceSetup', {}, 'removed advanceSetup type is unknown', 'Unknown message type: advanceSetup');
   rejects('hackTheGibson', {}, 'unknown type rejected', 'Unknown message type: hackTheGibson');
+  // F34: Object.prototype names are not message types.
+  for (const t of ['toString', 'constructor', '__proto__', 'hasOwnProperty', 'valueOf']) {
+    rejects(t, {}, `"${t}" is an unknown type`, `Unknown message type: ${t}`);
+  }
+  rejects(42, {}, 'a non-string type is unknown', 'Unknown message type: 42');
 }
 
 logSection('TEXT — names and chat');
@@ -160,9 +165,12 @@ logSection('RESOURCES — maps, keys, amounts');
   rejects('bankTrade', { giveResource: 'brick', giveAmount: 4, getResource: 'gold' }, 'unknown get rejected', 'Invalid resource');
   rejects('bankTrade', { giveResource: 'brick', giveAmount: '4', getResource: 'ore' }, 'string amount rejected');
 
-  log('\n--- yearOfPlentyPick / respondToTrade ---', 'magenta');
-  accepts('yearOfPlentyPick', { resource: 'grain' }, 'valid pick');
-  rejects('yearOfPlentyPick', { resource: 'gold' }, 'bogus pick rejected', 'Invalid resource');
+  log('\n--- Year of Plenty (one action, F20) / respondToTrade ---', 'magenta');
+  accepts('playDevCard', { cardType: 'yearOfPlenty', params: { resources: ['grain', 'ore'] } }, 'two picks with the play');
+  rejects('playDevCard', { cardType: 'yearOfPlenty', params: { resources: ['grain'] } }, 'one pick rejected', 'Pick two resources');
+  rejects('playDevCard', { cardType: 'yearOfPlenty', params: { resources: ['grain', 'gold'] } }, 'bogus pick rejected', 'Invalid resource');
+  rejects('playDevCard', { cardType: 'yearOfPlenty', params: {} }, 'no picks rejected', 'Pick two resources');
+  rejects('yearOfPlentyPick', { resource: 'grain' }, 'the old two-step type is gone', 'Unknown message type: yearOfPlentyPick');
   accepts('respondToTrade', { accept: false }, 'boolean accept');
   rejects('respondToTrade', { accept: 'yes' }, 'string accept rejected');
   rejects('respondToTrade', {}, 'missing accept rejected');

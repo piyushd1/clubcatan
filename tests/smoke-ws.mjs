@@ -116,6 +116,11 @@ check('reconnect with unknown playerId rejected', !!badRe, badRe);
 // design), so host-only actions go through C.
 const unknown = await rejects(A.call('hackTheGibson'));
 check('unknown message type rejected', unknown?.startsWith('Unknown message type'), unknown);
+// F34: Object.prototype names get an answer like any unknown type.
+for (const t of ['__proto__', 'toString', 'constructor', 'hasOwnProperty']) {
+  const e = await rejects(A.call(t));
+  check(`"${t}" is answered as an unknown type`, e === `Unknown message type: ${t}`, e);
+}
 const staleSeat = await rejects(A.call('startGame'));
 check('superseded socket can no longer act for the player', staleSeat === 'Not in a game', staleSeat);
 const restart = await rejects(C.call('startGame'));
@@ -129,7 +134,7 @@ check('out-of-turn setup placement rejected over the wire', intrude === 'Not you
 const stateBefore = JSON.stringify((await C.call('reconnect', { playerId: created.playerId, secret: created.secret })).gameState);
 const mal = {
   'negative discard': await rejects(C.call('discardCards', { resources: { brick: -1 } })),
-  'bogus resource key': await rejects(C.call('yearOfPlentyPick', { resource: 'gold' })),
+  'bogus resource key': await rejects(C.call('playDevCard', { cardType: 'yearOfPlenty', params: { resources: ['ore', 'gold'] } })),
   '5 KB name': await rejects(B.call('joinGame', { playerName: 'x'.repeat(5000) })),
   'malformed vertex key': await rejects(C.call('placeSettlement', { vertexKey: 'v_0_0_9' })),
   'string accept': await rejects(B.call('respondToTrade', { accept: 'yes' })),

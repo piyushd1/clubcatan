@@ -129,7 +129,27 @@ export function Landing({
           </Card>
         )}
       </div>
+      <AppVersion />
     </main>
+  );
+}
+
+/** Which release this phone is running, linked to its notes on GitHub. */
+function AppVersion() {
+  const version = typeof __APP_VERSION__ === 'string' ? __APP_VERSION__ : '0.0.0';
+  const commit = typeof __APP_COMMIT__ === 'string' ? __APP_COMMIT__ : 'dev';
+  return (
+    <footer className="mx-auto max-w-md py-6 text-center">
+      <a
+        href="https://github.com/piyushd1/clubcatan/releases"
+        target="_blank"
+        rel="noopener noreferrer"
+        data-testid="app-version"
+        className="text-xs font-semibold text-on-surface-variant underline decoration-on-surface-variant/40 underline-offset-4"
+      >
+        v{version} · {commit}
+      </a>
+    </footer>
   );
 }
 

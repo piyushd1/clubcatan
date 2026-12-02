@@ -48,8 +48,8 @@ client/         Preact + Vite PWA. src/pages for screens, src/components for
                 primitives, src/lib for the socket client, IndexedDB cache,
                 hex math and UI helpers.
 tests/          Engine suites (rules, edge cases, longest road, special build,
-                server authority, payload validation, failure purity) plus
-                two live WebSocket smoke tests.
+                server authority, payload validation, failure purity,
+                official rules) plus two live WebSocket smoke tests.
 e2e/            Playwright specs that drive the built PWA on phone profiles.
 playtest/       Bot fleet (run.mjs) and the UI playtest harness (ui/).
 wrangler.jsonc  Worker config: Durable Object binding, static assets, domain.
@@ -85,6 +85,17 @@ npm run check:wrangler # wrangler deploy --dry-run: catches a broken Worker conf
 First e2e run: `npx playwright install chromium webkit`. Run one browser with `npm run test:e2e -- --project=webkit`. Each e2e spec reproduces a bug a playtest found; specs live in `e2e/`, shared helpers in `e2e/fixtures.js` and `playtest/ui/lib/`.
 
 Real-phone checklists for each release are in `docs/verification/`.
+
+## Releases
+
+Each phase ends with a release. The last task of a phase bumps `version` in `package.json` and adds that version's section to [CHANGELOG.md](CHANGELOG.md); CI fails if the section is missing. After the merge deploys and the phone checklist in `docs/verification/` passes, the owner tags the merge commit:
+
+```bash
+git tag -a v1.2.0 <merge commit> -m "ClubCatan 1.2.0"
+git push origin v1.2.0
+```
+
+`.github/workflows/release.yml` checks the tag matches `package.json` and publishes the changelog section as a [GitHub Release](https://github.com/piyushd1/clubcatan/releases). The home screen footer shows the version and commit each phone is running. `node scripts/release-notes.mjs [version]` prints a release's notes.
 
 ## Deploy
 

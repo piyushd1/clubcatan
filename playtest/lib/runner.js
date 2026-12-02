@@ -29,7 +29,6 @@ const MUTATING = new Set([
   'upgradeToCity',
   'buyDevCard',
   'playDevCard',
-  'yearOfPlentyPick',
   'bankTrade',
   'proposeTrade',
   'respondToTrade',
@@ -151,7 +150,6 @@ export async function runGame(cfg) {
       stats.actions++;
       const seqBefore = bots.map((b) => b.client.stateSeq);
       const pre = host.client.state;
-      const turnOwnerId = pre?.players[pre.currentPlayerIndex]?.id;
       const res = await bot.client.call(type, payload);
       transcript.push({
         n: stats.actions,
@@ -170,10 +168,13 @@ export async function runGame(cfg) {
           addFinding('high', 'missing-broadcast', `no gameState broadcast within 3s after successful ${type}`);
         }
         const post = bot.client.state;
-        // Official rule: you can only win on your own turn.
-        if (post?.phase === 'finished' && pre?.phase !== 'finished' && post.winner !== turnOwnerId) {
+        // Official rule: you can only win on your own turn. Points gained on
+        // someone else's turn win when your turn starts, so the winner must
+        // own the turn AFTER the action (an endTurn can start the winner's turn).
+        const postOwnerId = post?.players?.[post.currentPlayerIndex]?.id;
+        if (post?.phase === 'finished' && pre?.phase !== 'finished' && post.winner !== postOwnerId) {
           const winner = post.players.find((p) => p.id === post.winner)?.name;
-          const owner = post.players.find((p) => p.id === turnOwnerId)?.name;
+          const owner = post.players.find((p) => p.id === postOwnerId)?.name;
           addFinding(
             'high',
             'win-off-turn',
@@ -258,7 +259,7 @@ export async function runGame(cfg) {
           bots.find((b) => b.index !== view.specialBuildIndex),
           'endSpecialBuild',
           {},
-          /Not your turn to special build/,
+          /Not your turn/,
         ],
         inSbp && ['bankTrade during SBP', botBySeat(view.specialBuildIndex), 'bankTrade', { giveResource: 'brick', giveAmount: 4, getResource: 'ore' }, /Not your turn|Cannot trade/],
       ].filter(Boolean);
@@ -305,7 +306,6 @@ export async function runGame(cfg) {
         view.discardingPlayers,
         view.tradeOffer?.responses ? Object.keys(view.tradeOffer.responses).length : null,
         view.freeRoads,
-        view.yearOfPlentyPicks,
         stats.actions > 0 ? transcript[transcript.length - 1]?.ok : null,
         view.players.map((p) => [p.victoryPoints, typeof p.resources === 'number' ? p.resources : null]),
       ]);
@@ -439,7 +439,7 @@ export async function runGame(cfg) {
           if (res.ok) stats.turns++;
           continue;
         }
-        const expectLegal = !['proposeTrade', 'buyDevCard', 'playDevCard', 'yearOfPlentyPick'].includes(action.type);
+        const expectLegal = !['proposeTrade', 'buyDevCard', 'playDevCard'].includes(action.type);
         const res = await act(bot, action.type, action.payload, { expectLegal });
         if (res.ok) {
           if (action.type === 'bankTrade') stats.bankTrades++;

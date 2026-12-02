@@ -2,7 +2,7 @@ import { useMemo } from 'react';
 import { useGameStore } from '../stores/gameStore';
 import { Button, Card, FactionStripe, PlayerAvatar } from '../components/ui';
 import { Icons } from '../components/ui/icons';
-import { factionForSeat } from '../lib/game-ui';
+import { colorSeat, factionForSeat, unofficialNote } from '../lib/game-ui';
 
 /**
  * In-room, pre-start screen. Matches the "Multiplayer Lobby Var 1" mock at a
@@ -20,9 +20,10 @@ export function Lobby({ roomCode, playerId, onStart, onLeave, onCopy, busy }) {
   const host = players.find((p) => p.id === hostId) ?? players[0];
   const isHost = hostId === playerId;
   const isExtended = game?.isExtended ?? false;
-  const enableSpecialBuild = game?.enableSpecialBuild ?? false;
   const maxPlayers = isExtended ? 6 : 4;
   const canStart = isHost && players.length >= 2 && !busy;
+  // Allowed, but labelled (F17): 2 players, or the big board with 2-4.
+  const unofficial = players.length >= 2 ? unofficialNote({ isExtended, playerCount: players.length }) : null;
 
   const expeditionMembers = useMemo(() => {
     const seats = Array.from({ length: maxPlayers }, (_, i) => players[i] ?? null);
@@ -65,8 +66,12 @@ export function Lobby({ roomCode, playerId, onStart, onLeave, onCopy, busy }) {
           <ul className="flex flex-col gap-2 text-sm">
             <SettingRow label="Map" value={isExtended ? '5-6 player extended' : 'Classic 3-4'} />
             <SettingRow label="Victory points" value={game?.victoryPointsToWin ?? 10} />
-            <SettingRow label="Special build" value={enableSpecialBuild ? 'On' : 'Off'} />
           </ul>
+          {unofficial ? (
+            <p role="note" data-testid="unofficial-note" className="mt-3 rounded-md bg-surface-container px-3 py-2 text-sm text-on-surface-variant">
+              {unofficial}
+            </p>
+          ) : null}
         </Card>
 
         {/* Expedition members */}
@@ -86,7 +91,7 @@ export function Lobby({ roomCode, playerId, onStart, onLeave, onCopy, busy }) {
                   player={p}
                   seatIndex={i}
                   isYou={p.id === playerId}
-                  isHost={i === 0}
+                  isHost={p.id === hostId}
                 />
               ) : (
                 <EmptySeat key={`empty-${i}`} index={i} />
@@ -129,17 +134,18 @@ function SettingRow({ label, value }) {
 
 
 function PlayerRow({ player, seatIndex, isYou, isHost }) {
-  // seatIndex comes from the player's position in game.players[] — the server
-  // doesn't stamp a seatIndex on the player object, so we derive it here.
-  const faction = factionForSeat(seatIndex);
+  // The colour is fixed when the player joins and kept through the seat
+  // shuffle at start (U10); older saved games fall back to the seat.
+  const slot = colorSeat(player, seatIndex);
+  const faction = factionForSeat(slot);
   return (
-    <div className="relative overflow-hidden rounded-xl bg-surface-low p-3 pl-5">
+    <div data-player={player.name} data-faction={faction} className="relative overflow-hidden rounded-xl bg-surface-low p-3 pl-5">
       <FactionStripe faction={faction} />
       <div className="flex items-center gap-3">
         {/* Shared avatar primitive — same visual language as the Board top
             strip so players see one identity across screens. */}
         <PlayerAvatar
-          seat={seatIndex ?? 0}
+          seat={slot ?? 0}
           name={player.name}
           size={40}
           connected={player.connected !== false}
@@ -192,7 +198,7 @@ function StatusBadge({ connected }) {
       <span
         className={`inline-block h-2 w-2 rounded-full ${connected ? 'bg-primary' : 'bg-on-surface/30'}`}
       />
-      {connected ? 'Ready' : 'Away'}
+      {connected ? 'Online' : 'Away'}
     </span>
   );
 }
