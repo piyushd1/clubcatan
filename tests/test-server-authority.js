@@ -125,14 +125,14 @@ function testPhaseGuards() {
     assert(game.hostId === 'A', 'hostId is the creator regardless of seat shuffle');
   }
 
-  log('\n--- removePlayer: lobby only, recolours seats, hands host on (F04) ---', 'magenta');
+  log('\n--- removePlayer: lobby only, keeps colours, hands host on (F04, U10) ---', 'magenta');
   {
     const game = lobbyGame();
     const r = GameLogic.removePlayer(game, 'A');
     assert(r.success && !r.empty, 'host can leave the lobby');
     assert(game.players.map((p) => p.id).join(',') === 'B,C', 'seat removed');
     assert(game.hostId === 'B', 'host passes to the next seat');
-    assert(game.players[0].color === GameLogic.PLAYER_COLORS[0] && game.players[1].color === GameLogic.PLAYER_COLORS[1], 'remaining seats recoloured in join order');
+    assert(game.players[0].color === GameLogic.PLAYER_COLORS[1] && game.players[1].color === GameLogic.PLAYER_COLORS[2], 'remaining players keep their colours (U10)');
     assert(!GameLogic.removePlayer(game, 'nobody').success, 'unknown player rejected');
     GameLogic.removePlayer(game, 'C');
     const last = GameLogic.removePlayer(game, 'B');

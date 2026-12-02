@@ -941,6 +941,7 @@ export function createGame(gameId, hostPlayer, isExtended = false, enableSpecial
       secret: hostPlayer.secret ?? null,
       name: hostPlayer.name,
       color: PLAYER_COLORS[0],
+      colorIndex: 0, // seat colour, fixed from joining the lobby to game end (U10)
       turnOrder: null, // Will be set when game starts
       resources: { brick: 0, lumber: 0, wool: 0, grain: 0, ore: 0 },
       developmentCards: [],
@@ -987,12 +988,19 @@ export function addPlayer(game, player) {
     return { success: false, error: 'Game is full' };
   }
   
+  // The first colour nobody holds. Colours stay with players when someone
+  // leaves the lobby and when start shuffles the seats (U10).
+  const taken = new Set(game.players.map((p, i) => (Number.isInteger(p.colorIndex) ? p.colorIndex : i)));
+  let colorIndex = 0;
+  while (taken.has(colorIndex)) colorIndex++;
+  
   game.players.push({
     id: player.id,
     secret: player.secret ?? null, // server-only, see publicPlayer()
     joinToken: player.joinToken ?? null, // server-only: makes a repeated join idempotent
     name: player.name,
-    color: PLAYER_COLORS[game.players.length],
+    color: PLAYER_COLORS[colorIndex],
+    colorIndex,
     turnOrder: null, // Will be set when game starts
     resources: { brick: 0, lumber: 0, wool: 0, grain: 0, ore: 0 },
     developmentCards: [],
@@ -1014,7 +1022,8 @@ export function addPlayer(game, player) {
 /**
  * Remove a player from the lobby (F04). Only allowed before the game starts:
  * once seats are dealt, leaving keeps the seat so the player can rejoin.
- * Remaining seats are recoloured in join order, and if the host left, host
+ * Everyone else keeps their colour (the freed colour goes to the next player
+ * to join), and if the host left, host
  * passes to the next seat. Returns { success, empty } — `empty` means the
  * lobby has nobody left and the room can be forgotten.
  */
@@ -1026,7 +1035,6 @@ export function removePlayer(game, playerId) {
   if (idx === -1) return { success: false, error: 'Player not found' };
 
   game.players.splice(idx, 1);
-  game.players.forEach((p, i) => { p.color = PLAYER_COLORS[i]; });
   if (game.hostId === playerId) game.hostId = game.players[0]?.id ?? null;
 
   return { success: true, empty: game.players.length === 0 };
@@ -1056,7 +1064,8 @@ export function startGame(game) {
   const reorderedPlayers = playerOrder.map((oldIdx, newIdx) => {
     const player = game.players[oldIdx];
     player.turnOrder = newIdx + 1;
-    player.color = PLAYER_COLORS[newIdx]; // Reassign colors based on new order
+    // Colours stay as picked in the lobby (U10); only the turn order changes.
+    if (!Number.isInteger(player.colorIndex)) player.colorIndex = oldIdx;
     return player;
   });
   game.players = reorderedPlayers;
@@ -2640,6 +2649,7 @@ function publicPlayer(p, revealed) {
     id: p.id,
     name: p.name,
     color: p.color,
+    colorIndex: p.colorIndex,
     turnOrder: p.turnOrder,
     resources: revealed ? p.resources : Object.values(p.resources).reduce((a, b) => a + b, 0),
     developmentCards: revealed ? p.developmentCards : p.developmentCards.length,

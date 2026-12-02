@@ -7,7 +7,7 @@ import { Icons, ResourceIcons } from '../components/ui/icons';
 import { HexBoard } from '../components/board/HexBoard';
 import { TerrainHexBadge } from '../components/board/TerrainSymbol';
 import { isVertexOnEdge } from '../lib/hex-math';
-import { RESOURCE_LABELS, factionBgForSeat, factionForSeat, findWinner, rollSummary, shouldShowTradeDialog } from '../lib/game-ui';
+import { RESOURCE_LABELS, colorSeat, factionBgForSeat, factionForSeat, findWinner, rollSummary, shouldShowTradeDialog } from '../lib/game-ui';
 
 const RESOURCE_ORDER = ['brick', 'lumber', 'wool', 'grain', 'ore'];
 const RESOURCE_TINTS = {
@@ -361,7 +361,7 @@ export function Board({ roomCode, playerId, client, onLeave, spectator = false, 
 
         <div className="mt-3 flex gap-2 overflow-x-auto no-scrollbar">
           {players.map((p, i) => (
-            <PlayerPip key={p.id} player={p} seat={i} isTurn={i === currentIndex} isYou={p.id === playerId} />
+            <PlayerPip key={p.id} player={p} seat={colorSeat(p, i)} isTurn={i === currentIndex} isYou={p.id === playerId} />
           ))}
         </div>
 
@@ -780,6 +780,8 @@ function PlayerPip({ player, seat, isTurn, isYou }) {
 
   return (
     <div
+      data-player={player.name}
+      data-faction={factionForSeat(seat)}
       className={[
         'relative flex shrink-0 items-center gap-2.5 rounded-xl pl-1.5 pr-3 py-1.5 transition-all',
         isTurn
@@ -1633,7 +1635,7 @@ function StatusPanel({ game, me, playerId, currentIndex, onClose }) {
   // flip public once the game ends — getPlayerView masks them for others.
   const ranked = useMemo(
     () => players
-      .map((p, seat) => ({ ...p, seat }))
+      .map((p, seat) => ({ ...p, seat, colorSlot: colorSeat(p, seat) }))
       .sort((a, b) => (b.victoryPoints ?? 0) - (a.victoryPoints ?? 0)),
     [players]
   );
@@ -1691,7 +1693,7 @@ function StatusPanel({ game, me, playerId, currentIndex, onClose }) {
 
 function PlayerScoreRow({ player, rank, isMe, isCurrent, victoryTarget }) {
   const vp = player.victoryPoints ?? 0;
-  const factionClass = factionBgForSeat(player.seat);
+  const factionClass = factionBgForSeat(player.colorSlot ?? player.seat);
 
   // Resource / dev-card counts differ in shape between self (object/array)
   // and opponents (number). Normalize to a number for display.
@@ -1719,7 +1721,7 @@ function PlayerScoreRow({ player, rank, isMe, isCurrent, victoryTarget }) {
         isCurrent ? 'bg-surface-highest shadow-ambient' : 'bg-surface-low',
       ].join(' ')}
     >
-      <FactionStripe faction={factionForSeat(player.seat)} />
+      <FactionStripe faction={factionForSeat(player.colorSlot ?? player.seat)} />
       <div className="flex items-start gap-3">
         <div className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-sm font-extrabold text-on-primary ${factionClass}`}>
           {rank + 1}
@@ -1865,7 +1867,7 @@ function GameOverOverlay({ winner, players, myPlayerId, onLeave }) {
             <div key={p.id} className="flex items-center justify-between rounded-md bg-surface-low px-3 py-2">
               <span className="flex items-center gap-3">
                 <span className={`inline-flex h-7 w-7 items-center justify-center rounded-full text-[11px] font-bold text-on-primary ${
-                  factionBgForSeat(i)
+                  factionBgForSeat(colorSeat(p, players.findIndex((x) => x.id === p.id)))
                 }`}>
                   {i + 1}
                 </span>

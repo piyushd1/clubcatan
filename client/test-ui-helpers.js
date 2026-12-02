@@ -12,6 +12,8 @@ import {
   rollSummary,
   bankShortageMessage,
   unofficialNote,
+  colorSeat,
+  turnOrderMessage,
 } from './src/lib/game-ui.js';
 import { describeEntryError, isRoomTaken, OFFLINE_HINT } from './src/lib/entry-errors.js';
 
@@ -103,6 +105,15 @@ assert(/^Unofficial: Catan is made for 3/.test(unofficialNote({ isExtended: fals
 assert(/^Unofficial: Catan is made for 3/.test(unofficialNote({ isExtended: true, playerCount: 2 })), '2 players on the big board: the 2-player note');
 assert(/5-6 player board with 4 players/.test(unofficialNote({ isExtended: true, playerCount: 4 })), 'big board with 4: unofficial, names the count');
 assert(unofficialNote() === null, 'no input: nothing');
+
+console.log('\ncolorSeat / turnOrderMessage (U10)');
+assert(colorSeat({ colorIndex: 3 }, 0) === 3, 'uses the fixed colour');
+assert(colorSeat({}, 2) === 2 && colorSeat(null, 1) === 1, 'falls back to the seat for older games');
+assert(colorSeat({ colorIndex: 0 }, 4) === 0, 'colour 0 is a real colour, not a fallback');
+const order = [{ id: 'c', name: 'Cora', turnOrder: 2 }, { id: 'me', name: 'Tess', turnOrder: 3 }, { id: 'd', name: 'Dax', turnOrder: 1 }];
+assert(turnOrderMessage(order, 'me') === 'Turn order: Dax \u2192 Cora \u2192 You', 'sorted by turn order, you named as You');
+assert(turnOrderMessage(order, null) === 'Turn order: Dax \u2192 Cora \u2192 Tess', 'spectators see every name');
+assert(turnOrderMessage([], 'me') === null && turnOrderMessage(undefined) === null, 'nothing to say: null');
 
 console.log(`\n${passed} passed, ${failed} failed\n`);
 process.exit(failed ? 1 : 0);

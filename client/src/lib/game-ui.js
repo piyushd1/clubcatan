@@ -129,3 +129,21 @@ export function unofficialNote({ isExtended = false, playerCount = 0 } = {}) {
   }
   return null;
 }
+
+/**
+ * The colour slot (0-5) to draw a player in. The server fixes each player's
+ * colour when they join the lobby and keeps it through the seat shuffle at
+ * start (U10); games saved before that fall back to the seat index.
+ */
+export function colorSeat(player, seatIndex) {
+  return Number.isInteger(player?.colorIndex) ? player.colorIndex : seatIndex;
+}
+
+/** "Turn order: Dax → Cora → You", from the gameStarted message (U10). */
+export function turnOrderMessage(turnOrder, myId) {
+  if (!Array.isArray(turnOrder) || turnOrder.length === 0) return null;
+  const names = [...turnOrder]
+    .sort((a, b) => (a.turnOrder ?? 0) - (b.turnOrder ?? 0))
+    .map((p) => (p.id === myId ? 'You' : p.name));
+  return `Turn order: ${names.join(' \u2192 ')}`;
+}

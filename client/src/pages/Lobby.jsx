@@ -2,7 +2,7 @@ import { useMemo } from 'react';
 import { useGameStore } from '../stores/gameStore';
 import { Button, Card, FactionStripe, PlayerAvatar } from '../components/ui';
 import { Icons } from '../components/ui/icons';
-import { factionForSeat, unofficialNote } from '../lib/game-ui';
+import { colorSeat, factionForSeat, unofficialNote } from '../lib/game-ui';
 
 /**
  * In-room, pre-start screen. Matches the "Multiplayer Lobby Var 1" mock at a
@@ -136,17 +136,18 @@ function SettingRow({ label, value }) {
 
 
 function PlayerRow({ player, seatIndex, isYou, isHost }) {
-  // seatIndex comes from the player's position in game.players[] — the server
-  // doesn't stamp a seatIndex on the player object, so we derive it here.
-  const faction = factionForSeat(seatIndex);
+  // The colour is fixed when the player joins and kept through the seat
+  // shuffle at start (U10); older saved games fall back to the seat.
+  const slot = colorSeat(player, seatIndex);
+  const faction = factionForSeat(slot);
   return (
-    <div className="relative overflow-hidden rounded-xl bg-surface-low p-3 pl-5">
+    <div data-player={player.name} data-faction={faction} className="relative overflow-hidden rounded-xl bg-surface-low p-3 pl-5">
       <FactionStripe faction={faction} />
       <div className="flex items-center gap-3">
         {/* Shared avatar primitive — same visual language as the Board top
             strip so players see one identity across screens. */}
         <PlayerAvatar
-          seat={seatIndex ?? 0}
+          seat={slot ?? 0}
           name={player.name}
           size={40}
           connected={player.connected !== false}
@@ -199,7 +200,7 @@ function StatusBadge({ connected }) {
       <span
         className={`inline-block h-2 w-2 rounded-full ${connected ? 'bg-primary' : 'bg-on-surface/30'}`}
       />
-      {connected ? 'Ready' : 'Away'}
+      {connected ? 'Online' : 'Away'}
     </span>
   );
 }

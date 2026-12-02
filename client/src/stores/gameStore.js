@@ -1,6 +1,6 @@
 import { create } from 'zustand';
 import { create as mutate } from 'mutative';
-import { bankShortageMessage } from '../lib/game-ui';
+import { bankShortageMessage, turnOrderMessage } from '../lib/game-ui';
 
 /**
  * Per-player game view from the server (authoritative).
@@ -57,6 +57,14 @@ export const useGameStore = create((set, get) => ({
       get().pushNotification(msg.message || 'Unknown error');
       return;
     }
+    if (msg.type === 'gameStarted') {
+      // Seats are shuffled at start; say who goes when (U10).
+      const g = get().game;
+      const myId = g?.players?.[g?.myIndex]?.id;
+      const text = turnOrderMessage(msg.turnOrder, myId);
+      if (text) get().pushNotification(text);
+      return;
+    }
     if (msg.type === 'bankShortage') {
       const text = bankShortageMessage(msg);
       if (text) get().pushNotification(text);
@@ -108,7 +116,6 @@ export const useGameStore = create((set, get) => ({
         case 'playerJoined':
         case 'playerDisconnected':
         case 'playerReconnected':
-        case 'gameStarted':
         case 'boardShuffled':
         case 'settlementPlaced':
         case 'roadPlaced':

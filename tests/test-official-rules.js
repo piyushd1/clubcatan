@@ -277,6 +277,38 @@ function testExtendedComponents() {
 }
 
 // ---------------------------------------------------------------------------
+// U10 colours fixed from the lobby
+// ---------------------------------------------------------------------------
+function testFixedColours() {
+  section('U10 — A PLAYER KEEPS THE LOBBY COLOUR');
+  const game = GameLogic.createGame('R', { id: 'A', name: 'Ada' }, false, false);
+  for (const [id, name] of [['B', 'Bea'], ['C', 'Cal']]) GameLogic.addPlayer(game, { id, name });
+  const slot = (id) => game.players.find((p) => p.id === id).colorIndex;
+  assert(slot('A') === 0 && slot('B') === 1 && slot('C') === 2, 'colours in join order: 0, 1, 2');
+  GameLogic.removePlayer(game, 'B');
+  assert(slot('A') === 0 && slot('C') === 2, 'leaving does not recolour the others');
+  GameLogic.addPlayer(game, { id: 'D', name: 'Dee' });
+  assert(slot('D') === 1, 'the next to join takes the freed colour');
+  const before = Object.fromEntries(game.players.map((p) => [p.id, [p.colorIndex, p.color]]));
+  let moved = 0;
+  for (let i = 0; i < 20; i++) {
+    const g = structuredClone(game);
+    GameLogic.startGame(g);
+    const same = g.players.every((p) => before[p.id][0] === p.colorIndex && before[p.id][1] === p.color);
+    if (!same) moved++;
+  }
+  assert(moved === 0, 'starting the game (seats shuffled) keeps every colour, 20 of 20 starts');
+  GameLogic.startGame(game);
+  const view = GameLogic.getPlayerView(game, 'A');
+  assert(view.players.every((p) => Number.isInteger(p.colorIndex)), 'views carry colorIndex');
+  const legacy = GameLogic.createGame('R', { id: 'A', name: 'Ada' }, false, false);
+  GameLogic.addPlayer(legacy, { id: 'B', name: 'Bea' });
+  for (const p of legacy.players) delete p.colorIndex; // a lobby saved before this change
+  GameLogic.startGame(legacy);
+  assert(legacy.players.every((p) => Number.isInteger(p.colorIndex)), 'an older saved lobby gets colours at start');
+}
+
+// ---------------------------------------------------------------------------
 // Run
 // ---------------------------------------------------------------------------
 try {
@@ -285,6 +317,7 @@ try {
   testTradeRules();
   testMandatorySteal();
   testExtendedComponents();
+  testFixedColours();
 } catch (err) {
   console.log(`${C.red}\nTest error: ${err.stack}${C.reset}`);
   failed++;
