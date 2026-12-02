@@ -1710,6 +1710,10 @@ export function playDevCard(game, playerId, cardType, params = {}) {
   // Can't play cards bought this turn (except VP which is auto-played)
   const cardIndex = player.developmentCards.indexOf(cardType);
   if (cardIndex === -1) {
+    // F32: say why when the card was bought this turn.
+    if (player.newDevCards.includes(cardType)) {
+      return { success: false, error: 'A card bought this turn can be played from your next turn' };
+    }
     return { success: false, error: 'You do not have this card' };
   }
   
@@ -2048,10 +2052,9 @@ export function endTurn(game, playerId) {
     return { success: false, error: 'Cannot end turn now' };
   }
   
-  // Move new dev cards to regular cards
-  const player = game.players[playerIndex];
-  player.developmentCards.push(...player.newDevCards);
-  player.newDevCards = [];
+  // Cards bought this turn (by anyone) become playable from the owner's
+  // next turn.
+  unlockNewDevCards(game);
   
   // Cancel any pending trade and reset turn-based flags
   game.tradeOffer = null;
@@ -2114,6 +2117,9 @@ export function endSpecialBuild(game, playerId) {
     game.turnPhase = 'roll';
     game.diceRoll = null;
     game.hasRolledThisTurn = false;
+    // Cards bought in Special Building slots are playable on the buyers'
+    // own next turns, not a turn later (F10).
+    unlockNewDevCards(game);
     // Points the next player gained during others' turns count now (F07).
     checkWinner(game);
     return { success: true, specialBuildingPhaseEnded: true };
@@ -2121,6 +2127,20 @@ export function endSpecialBuild(game, playerId) {
   
   game.specialBuildIndex = nextIndex;
   return { success: true };
+}
+
+/**
+ * Cards can't be played in the turn they were bought. Called whenever the
+ * turn passes: every card bought so far (on your own turn or in someone
+ * else's Special Building slot) is then playable on your next turn.
+ */
+function unlockNewDevCards(game) {
+  for (const p of game.players) {
+    if (p.newDevCards?.length) {
+      p.developmentCards.push(...p.newDevCards);
+      p.newDevCards = [];
+    }
+  }
 }
 
 /** Check if a player can currently act in the special building phase */

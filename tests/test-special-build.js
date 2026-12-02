@@ -87,9 +87,56 @@ function testCanSpecialBuild() {
   }
 }
 
+/**
+ * F10: a card bought in someone else's Special Building slot is playable on
+ * the buyer's own next turn, not one turn later. F32: playing a card bought
+ * this turn says why it is refused.
+ */
+function testSpecialBuildDevCards() {
+  logSection('TESTING dev cards bought during Special Building (F10, F32)');
+
+  const game = createTestGame();
+  GameLogic.startGame(game);
+  game.phase = 'playing';
+  game.setupTurn = null;
+  game.currentPlayerIndex = 0;
+  game.turnPhase = 'main';
+  game.hasRolledThisTurn = true;
+  const id = (i) => game.players[i].id;
+
+  const r = GameLogic.endTurn(game, id(0));
+  assert(r.success && r.specialBuildingPhase && game.specialBuildIndex === 1, 'seat 0 ends; seat 1 has the first Special Building slot');
+  game.players[1].resources = { brick: 0, lumber: 0, wool: 1, grain: 1, ore: 1 };
+  game.devCardDeck.push('knight');
+  const buy = GameLogic.buyDevCard(game, id(1));
+  assert(buy.success && buy.card === 'knight', 'seat 1 buys a Knight in its slot');
+  assert(game.players[1].newDevCards.includes('knight'), 'the Knight is marked new while the slot lasts');
+
+  for (const seat of [1, 2, 3, 4]) GameLogic.endSpecialBuild(game, id(seat));
+  assert(game.currentPlayerIndex === 1 && game.turnPhase === 'roll', "Special Building ends; it is seat 1's turn");
+  assert(game.players[1].newDevCards.length === 0 && game.players[1].developmentCards.includes('knight'), 'the Knight is playable now');
+  const play = GameLogic.playDevCard(game, id(1), 'knight');
+  assert(play.success, 'seat 1 plays the Knight on its own next turn (it used to stay locked a turn longer)');
+
+  // F32: a card bought on your own turn gets a clear refusal.
+  const g2 = createTestGame();
+  GameLogic.startGame(g2);
+  g2.phase = 'playing';
+  g2.setupTurn = null;
+  g2.currentPlayerIndex = 0;
+  g2.turnPhase = 'main';
+  g2.players[0].newDevCards = ['monopoly'];
+  g2.players[0].developmentCards = [];
+  const early = GameLogic.playDevCard(g2, g2.players[0].id, 'monopoly', { resource: 'ore' });
+  assert(!early.success && early.error === 'A card bought this turn can be played from your next turn', `bought-this-turn refusal says why (${early.error})`);
+  const none = GameLogic.playDevCard(g2, g2.players[0].id, 'knight');
+  assert(!none.success && none.error === 'You do not have this card', 'a card you never had keeps the old message');
+}
+
 async function runTests() {
   try {
     testCanSpecialBuild();
+    testSpecialBuildDevCards();
   } catch (error) {
     log(`\nTest Error: ${error.message}`, 'red');
     console.error(error.stack);
