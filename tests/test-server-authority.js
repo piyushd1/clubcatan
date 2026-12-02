@@ -565,6 +565,82 @@ function testLateArrivals() {
 }
 
 // ---------------------------------------------------------------------------
+// 7. Road connections
+// ---------------------------------------------------------------------------
+
+function testRoadConnections() {
+  logSection('7. ROAD CONNECTIONS — no road through an opponent building (F09)');
+
+  // Main phase, seat 0 to move with plenty of brick and lumber. Seat 0 has a
+  // settlement at (0,0) v0 and a road v0-v1; seat 1 has a settlement on v1.
+  function cornerGame() {
+    const game = lobbyGame();
+    GameLogic.startGame(game);
+    game.phase = 'playing';
+    game.turnPhase = 'main';
+    game.hasRolledThisTurn = true;
+    game.currentPlayerIndex = 0;
+    game.setupTurn = null;
+    game.players[0].resources = { brick: 5, lumber: 5, wool: 0, grain: 0, ore: 0 };
+    game.vertices['v_0_0_0'] = { building: 'settlement', owner: 0 };
+    game.edges['e_0_0_0'] = { road: true, owner: 0 };
+    game.vertices['v_0_0_1'] = { building: 'settlement', owner: 1 };
+    return game;
+  }
+
+  {
+    const game = cornerGame();
+    const me = game.players[0].id;
+    const before = JSON.stringify(game);
+    // e_0_0_1 runs v1-v2: its only link to seat 0's network is through v1.
+    const r = GameLogic.placeRoad(game, me, 'e_0_0_1');
+    assert(!r.success && r.error === 'Must connect to your building or road', `road through opponent settlement rejected (${r.error})`);
+    assert(JSON.stringify(game) === before, 'the rejected call changed nothing');
+    // Same corner under another key: (1,-1) v3 is (0,0) v1.
+    const r2 = GameLogic.placeRoad(game, me, 'e_1_-1_2');
+    assert(!r2.success, 'blocked through an equivalent corner key too');
+  }
+
+  {
+    const game = cornerGame();
+    game.vertices['v_0_0_1'] = { building: 'city', owner: 1 };
+    const r = GameLogic.placeRoad(game, game.players[0].id, 'e_0_0_1');
+    assert(!r.success, 'a city blocks the corner as well');
+  }
+
+  {
+    const game = cornerGame();
+    game.freeRoads = 2; // Road Building
+    const r = GameLogic.placeRoad(game, game.players[0].id, 'e_0_0_1');
+    assert(!r.success, 'free roads from Road Building follow the same rule');
+    assert(game.freeRoads === 2, 'no free road was used up');
+  }
+
+  {
+    const game = cornerGame();
+    delete game.vertices['v_0_0_1'];
+    const r = GameLogic.placeRoad(game, game.players[0].id, 'e_0_0_1');
+    assert(r.success, 'with the corner empty the same road is legal');
+  }
+
+  {
+    const game = cornerGame();
+    // The other way out of seat 0's settlement is unaffected.
+    const r = GameLogic.placeRoad(game, game.players[0].id, 'e_0_0_5');
+    assert(r.success, 'a road from your own settlement is still legal');
+  }
+
+  {
+    // Seat 1's own road may continue through its own settlement.
+    const game = cornerGame();
+    game.currentPlayerIndex = 1;
+    game.players[1].resources = { brick: 5, lumber: 5, wool: 0, grain: 0, ore: 0 };
+    const r = GameLogic.placeRoad(game, game.players[1].id, 'e_0_0_1');
+    assert(r.success, 'the settlement owner can build from it');
+  }
+}
+
+// ---------------------------------------------------------------------------
 // Run
 // ---------------------------------------------------------------------------
 
@@ -575,6 +651,7 @@ try {
   testPayloadValidation();
   testRobber();
   testLateArrivals();
+  testRoadConnections();
 } catch (err) {
   log(`\nTest error: ${err.stack}`, 'red');
   failed++;

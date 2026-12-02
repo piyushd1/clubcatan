@@ -1487,38 +1487,17 @@ export function canPlaceRoad(game, playerId, eKey) {
     // Use areVerticesEqual to handle equivalent vertex keys (same physical position, different hex reference)
     connected = endVertices.some(vKey => areVerticesEqual(vKey, lastSettlement));
     if (!connected) return { valid: false, error: 'Road must connect to your new settlement' };
-  } else if (game.freeRoads > 0) {
-    // Free road from road building card - must connect to own network
-    connected = endVertices.some(vKey => {
-      // Check if player has a building at this vertex or any equivalent vertex
-      if (hasPlayerBuildingAtVertex(game, vKey, playerIndex)) return true;
-      
-      // Check if player has a road at any adjacent edge (checking all equivalent edges)
-      const vEdges = getVertexEdges(vKey);
-      return vEdges.some(ve => hasPlayerRoadAtEdge(game, ve, playerIndex));
-    });
   } else {
-    // Normal placement - must connect to own building or road
+    // Main game (bought road or a free road from Road Building): the road
+    // must touch the player's own building, or the player's own road at a
+    // corner that has no opponent building on it. An opponent's settlement
+    // or city blocks the connection there (F09).
     connected = endVertices.some(vKey => {
-      // Check if player has a building at this vertex or any equivalent vertex
       if (hasPlayerBuildingAtVertex(game, vKey, playerIndex)) return true;
-      
-      // Check if player has a road at any adjacent edge (checking all equivalent edges)
-      // Exclude the edge being placed
-      const vEdges = getVertexEdges(vKey);
-      return vEdges.some(ve => {
-        // Check if this is the same edge we're trying to place (need to check equivalents)
-        const veMatch = ve.match(/e_(-?\d+)_(-?\d+)_(\d+)/);
-        const eKeyMatch = eKey.match(/e_(-?\d+)_(-?\d+)_(\d+)/);
-        if (veMatch && eKeyMatch) {
-          const veEquivs = getEquivalentEdges(parseInt(veMatch[1]), parseInt(veMatch[2]), parseInt(veMatch[3]));
-          const isCurrentEdge = veEquivs.some(eq => 
-            eq.q === parseInt(eKeyMatch[1]) && eq.r === parseInt(eKeyMatch[2]) && eq.dir === parseInt(eKeyMatch[3])
-          );
-          if (isCurrentEdge) return false;
-        }
-        return hasPlayerRoadAtEdge(game, ve, playerIndex);
-      });
+      if (hasOpponentBuildingAtVertex(game, vKey, playerIndex)) return false;
+      // The road being placed isn't on the board yet, so any road found
+      // here is a different one.
+      return getVertexEdges(vKey).some(ve => hasPlayerRoadAtEdge(game, ve, playerIndex));
     });
   }
   
