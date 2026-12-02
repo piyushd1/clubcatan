@@ -792,6 +792,73 @@ export function getAdjacentVertices(vKey, hexes) {
 // GAME STATE MANAGEMENT
 // ============================================================================
 
+// ============================================================================
+// BOARD GENERATION
+// ============================================================================
+
+const HEX_NEIGHBOR_STEPS = [[1, 0], [-1, 0], [0, 1], [0, -1], [1, -1], [-1, 1]];
+const isRed = (n) => n === 6 || n === 8;
+
+/** True when no two red numbers (6 or 8) sit on neighbouring hexes. */
+export function redNumbersApart(hexes) {
+  for (const h of Object.values(hexes)) {
+    if (!isRed(h.number)) continue;
+    for (const [dq, dr] of HEX_NEIGHBOR_STEPS) {
+      if (isRed(hexes[hexKey(h.q + dq, h.r + dr)]?.number)) return false;
+    }
+  }
+  return true;
+}
+
+/**
+ * Lay out terrain and number tokens. Official rule (F13): the red numbers,
+ * 6 and 8, never touch each other. Numbers are reshuffled until that holds
+ * (about 1 try in 7 succeeds on the base board, 1 in 30 on the 5-6 board);
+ * a swap pass covers the vanishingly rare case where that runs long.
+ */
+function layOutBoard(positions, terrainDist, tokens) {
+  const terrain = shuffle(terrainDist);
+  const build = (numbers) => {
+    const hexes = {};
+    let next = 0;
+    let desertHex = null;
+    positions.forEach((pos, i) => {
+      const t = terrain[i];
+      const key = hexKey(pos.q, pos.r);
+      hexes[key] = {
+        q: pos.q,
+        r: pos.r,
+        terrain: t.name,
+        resource: t.resource,
+        color: t.color,
+        number: t.name === 'desert' ? null : numbers[next++],
+      };
+      if (t.name === 'desert') desertHex = key;
+    });
+    return { hexes, desertHex };
+  };
+
+  let layout = build(shuffle(tokens));
+  for (let tries = 0; tries < 2000 && !redNumbersApart(layout.hexes); tries++) {
+    layout = build(shuffle(tokens));
+  }
+  // Swap pass: move a red number that touches another red to a hex whose
+  // neighbours have no red number.
+  for (let guard = 0; guard < 500 && !redNumbersApart(layout.hexes); guard++) {
+    const all = Object.values(layout.hexes);
+    const touchesRed = (h, except) => HEX_NEIGHBOR_STEPS.some(([dq, dr]) => {
+      const n = layout.hexes[hexKey(h.q + dq, h.r + dr)];
+      return n && n !== except && isRed(n.number);
+    });
+    const bad = all.find((h) => isRed(h.number) && touchesRed(h));
+    const spots = all.filter((h) => h.number && !isRed(h.number) && !touchesRed(h, bad));
+    const spot = spots[Math.floor(secureRandom() * spots.length)];
+    if (!bad || !spot) break;
+    [bad.number, spot.number] = [spot.number, bad.number];
+  }
+  return layout;
+}
+
 /** 
  * Create a new game with initial state
  * 
@@ -814,31 +881,7 @@ export function createGame(gameId, hostPlayer, isExtended = false, enableSpecial
     ? [...DEV_CARD_DISTRIBUTION, ...DEV_CARD_DISTRIBUTION.slice(0, 9)] // Add 9 more cards (34 total)
     : [...DEV_CARD_DISTRIBUTION];
   
-  // Shuffle terrain and numbers
-  const shuffledTerrain = shuffle(TERRAIN_DISTRIBUTION);
-  const shuffledNumbers = shuffle(NUMBER_TOKENS);
-  
-  const hexes = {};
-  let numberIndex = 0;
-  let desertHex = null;
-  
-  HEX_POSITIONS.forEach((pos, i) => {
-    const terrain = shuffledTerrain[i];
-    const key = hexKey(pos.q, pos.r);
-    
-    hexes[key] = {
-      q: pos.q,
-      r: pos.r,
-      terrain: terrain.name,
-      resource: terrain.resource,
-      color: terrain.color,
-      number: terrain.name === 'desert' ? null : shuffledNumbers[numberIndex++]
-    };
-    
-    if (terrain.name === 'desert') {
-      desertHex = key;
-    }
-  });
+  const { hexes, desertHex } = layOutBoard(HEX_POSITIONS, TERRAIN_DISTRIBUTION, NUMBER_TOKENS);
   
   // Create vertex and edge maps
   const vertices = {};
@@ -1031,31 +1074,8 @@ export function shuffleBoard(game) {
   const NUMBER_TOKENS = game.isExtended ? NUMBER_TOKENS_EXTENDED : NUMBER_TOKENS_STANDARD;
   const HEX_POSITIONS = game.isExtended ? HEX_POSITIONS_EXTENDED : HEX_POSITIONS_STANDARD;
   
-  // Shuffle terrain and numbers
-  const shuffledTerrain = shuffle(TERRAIN_DISTRIBUTION);
-  const shuffledNumbers = shuffle(NUMBER_TOKENS);
-  
-  let numberIndex = 0;
-  let desertHex = null;
-  
-  HEX_POSITIONS.forEach((pos, i) => {
-    const terrain = shuffledTerrain[i];
-    const key = hexKey(pos.q, pos.r);
-    
-    game.hexes[key] = {
-      q: pos.q,
-      r: pos.r,
-      terrain: terrain.name,
-      resource: terrain.resource,
-      color: terrain.color,
-      number: terrain.name === 'desert' ? null : shuffledNumbers[numberIndex++]
-    };
-    
-    if (terrain.name === 'desert') {
-      desertHex = key;
-    }
-  });
-  
+  const { hexes, desertHex } = layOutBoard(HEX_POSITIONS, TERRAIN_DISTRIBUTION, NUMBER_TOKENS);
+  game.hexes = hexes;
   game.robber = desertHex;
   
   return { success: true };

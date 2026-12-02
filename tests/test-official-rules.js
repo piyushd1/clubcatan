@@ -113,10 +113,60 @@ function testFiniteBank() {
 }
 
 // ---------------------------------------------------------------------------
+// F13 red-number rule
+// ---------------------------------------------------------------------------
+function testRedNumbers() {
+  section('F13 — 6 AND 8 NEVER TOUCH');
+  const sorted = (a) => [...a].sort((x, y) => x - y).join(',');
+  for (const extended of [false, true]) {
+    const label = extended ? '5-6 board' : 'base board';
+    let apart = 0;
+    let tokensOk = 0;
+    let deserts = 0;
+    const N = 300;
+    const t0 = Date.now();
+    let firstTokens = null;
+    for (let i = 0; i < N; i++) {
+      const game = GameLogic.createGame('R', { id: 'A', name: 'A' }, extended, false);
+      if (GameLogic.redNumbersApart(game.hexes)) apart++;
+      const tokens = sorted(Object.values(game.hexes).map((h) => h.number).filter((n) => n));
+      firstTokens ??= tokens;
+      if (tokens === firstTokens) tokensOk++;
+      const d = Object.values(game.hexes).filter((h) => h.terrain === 'desert');
+      if (d.every((h) => h.number === null) && game.hexes[game.robber]?.terrain === 'desert') deserts++;
+    }
+    const ms = (Date.now() - t0) / N;
+    assert(apart === N, `${label}: ${apart}/${N} boards keep 6s and 8s apart`);
+    assert(tokensOk === N, `${label}: every board uses the same set of number tokens`);
+    assert(deserts === N, `${label}: deserts have no number and the robber starts on one`);
+    assert(ms < 20, `${label}: ${ms.toFixed(2)} ms per board`);
+  }
+
+  // The check itself: a 6 next to an 8 is caught.
+  const game = GameLogic.createGame('R', { id: 'A', name: 'A' }, false, false);
+  const a = game.hexes['0,0'];
+  const b = game.hexes['1,0'];
+  a.number = 6;
+  b.number = 8;
+  assert(!GameLogic.redNumbersApart(game.hexes), 'a 6 beside an 8 is detected');
+  b.number = 6;
+  assert(!GameLogic.redNumbersApart(game.hexes), 'two 6s side by side are detected');
+
+  // Shuffle in the lobby follows the same rule.
+  let ok = 0;
+  for (let i = 0; i < 100; i++) {
+    GameLogic.shuffleBoard(game);
+    if (GameLogic.redNumbersApart(game.hexes)) ok++;
+  }
+  assert(ok === 100, 'shuffling the board in the lobby keeps 6s and 8s apart');
+}
+
+// ---------------------------------------------------------------------------
 // Run
 // ---------------------------------------------------------------------------
 try {
   testFiniteBank();
+  testRedNumbers();
 } catch (err) {
   console.log(`${C.red}\nTest error: ${err.stack}${C.reset}`);
   failed++;
