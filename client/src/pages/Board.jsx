@@ -335,11 +335,11 @@ export function Board({ roomCode, playerId, client, onLeave, spectator = false, 
     ? !!(pendingSetup.vertex || pendingSetup.edge || (isMyTurn && committedSettlement))
     : !!pendingBuild;
 
-  const onStealPicked = async (playerIdOrNull) => {
-    if (!stealChooser) return;
+  const onStealPicked = async (playerId) => {
+    if (!stealChooser || !playerId) return;
     const hexKey = stealChooser.hexKey;
     setStealChooser(null);
-    await doMoveRobber(hexKey, playerIdOrNull);
+    await doMoveRobber(hexKey, playerId);
   };
 
   const winner = phase === 'finished' ? findWinner(players, game?.winner) : null;
@@ -501,12 +501,15 @@ export function Board({ roomCode, playerId, client, onLeave, spectator = false, 
         <ModalOverlay onClose={() => setStealChooser(null)}>
           <Card tone="surface" className="w-full max-w-sm flex flex-col gap-4">
             <h2 className="text-lg font-bold text-on-surface">Steal from whom?</h2>
-            <p className="text-sm text-on-surface-variant">Pick a player on that hex.</p>
+            <p className="text-sm text-on-surface-variant">
+              The rules say you take one card from a player on that hex.
+            </p>
             <div className="flex flex-col gap-2">
               {stealChooser.players.map((p) => (
                 <Button key={p.id} variant="secondary" onClick={() => onStealPicked(p.id)}>{p.name}</Button>
               ))}
-              <Button variant="tertiary" onClick={() => onStealPicked(null)}>Steal nothing</Button>
+              {/* No "steal nothing" (F15): you can only pick another hex. */}
+              <Button variant="tertiary" onClick={() => setStealChooser(null)}>Pick another hex</Button>
             </div>
           </Card>
         </ModalOverlay>

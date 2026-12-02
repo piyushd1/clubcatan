@@ -1297,16 +1297,25 @@ export function moveRobber(game, playerId, hexKey, stealFromPlayerId) {
   // Validate the steal target BEFORE moving the robber so a bad target leaves
   // the game untouched. The victim must have a settlement/city on the target
   // hex — the client only offers those players, but the server decides.
+  const onHex = getPlayersOnHex(game, hexKey, game.currentPlayerIndex);
+  const handSize = (idx) => sumResources(game.players[idx].resources);
+  // Official rule (F15): stealing isn't optional. If anyone on the hex holds
+  // a card, the mover must take one from one of them.
+  const withCards = onHex.filter((idx) => handSize(idx) > 0);
   let victimIndex = -1;
   if (stealFromPlayerId) {
     victimIndex = game.players.findIndex(p => p.id === stealFromPlayerId);
     if (victimIndex === -1 || victimIndex === game.currentPlayerIndex) {
       return { success: false, error: 'Invalid steal target' };
     }
-    const onHex = getPlayersOnHex(game, hexKey, game.currentPlayerIndex);
     if (!onHex.includes(victimIndex)) {
       return { success: false, error: 'That player has no building on this hex' };
     }
+    if (handSize(victimIndex) === 0 && withCards.length > 0) {
+      return { success: false, error: `${game.players[victimIndex].name} has no cards; pick someone who does` };
+    }
+  } else if (withCards.length > 0) {
+    return { success: false, error: 'Pick a player on this hex to steal from' };
   }
   
   game.robber = hexKey;

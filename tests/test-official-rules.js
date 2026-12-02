@@ -207,12 +207,56 @@ function testTradeRules() {
 }
 
 // ---------------------------------------------------------------------------
+// F15 mandatory steal
+// ---------------------------------------------------------------------------
+function testMandatorySteal() {
+  section('F15 — STEALING IS NOT OPTIONAL');
+  const robberGame = () => {
+    const game = mainGame();
+    game.turnPhase = 'robber';
+    const key = Object.keys(game.hexes).find((k) => k !== game.robber);
+    const { q, r } = game.hexes[key];
+    game.vertices[`v_${q}_${r}_0`] = { building: 'settlement', owner: 1 };
+    game.vertices[`v_${q}_${r}_3`] = { building: 'settlement', owner: 2 };
+    game.players[1].resources = { brick: 0, lumber: 0, wool: 0, grain: 0, ore: 0 };
+    game.players[2].resources = { brick: 2, lumber: 0, wool: 0, grain: 0, ore: 0 };
+    return { game, key, me: game.players[0].id };
+  };
+  {
+    const { game, key, me } = robberGame();
+    const before = JSON.stringify(game);
+    const r = GameLogic.moveRobber(game, me, key, null);
+    assert(!r.success && r.error === 'Pick a player on this hex to steal from', `skipping the steal is refused (${r.error})`);
+    const r2 = GameLogic.moveRobber(game, me, key, game.players[1].id);
+    assert(!r2.success && /has no cards; pick someone who does/.test(r2.error), `picking the empty hand while another has cards is refused (${r2.error})`);
+    assert(JSON.stringify(game) === before, 'both refusals changed nothing');
+    const r3 = GameLogic.moveRobber(game, me, key, game.players[2].id);
+    assert(r3.success && r3.stolenInfo?.resource === 'brick', 'stealing from the player with cards works');
+    assert(game.players[0].resources.brick === 1 && game.players[2].resources.brick === 1, 'one card moved');
+  }
+  {
+    const { game, key, me } = robberGame();
+    game.players[2].resources.brick = 0; // nobody on the hex has a card
+    const r = GameLogic.moveRobber(game, me, key, null);
+    assert(r.success && !r.stolenInfo, 'nobody with cards: the robber moves and nothing is stolen');
+  }
+  {
+    const game = mainGame();
+    game.turnPhase = 'robber';
+    const empty = Object.keys(game.hexes).find((k) => k !== game.robber);
+    const r = GameLogic.moveRobber(game, game.players[0].id, empty, null);
+    assert(r.success, 'a hex with no buildings needs no steal');
+  }
+}
+
+// ---------------------------------------------------------------------------
 // Run
 // ---------------------------------------------------------------------------
 try {
   testFiniteBank();
   testRedNumbers();
   testTradeRules();
+  testMandatorySteal();
 } catch (err) {
   console.log(`${C.red}\nTest error: ${err.stack}${C.reset}`);
   failed++;

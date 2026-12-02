@@ -3,6 +3,17 @@
 
 import * as GameLogic from '../shared/gameLogic.js';
 
+/**
+ * Move the robber as the rules require (F15): when someone on the hex holds
+ * a card, steal from them; otherwise steal from nobody.
+ */
+function robberTo(game, playerId, hex) {
+  const me = game.players.findIndex((p) => p.id === playerId);
+  const victim = GameLogic.getPlayersOnHex(game, hex, me)
+    .find((i) => Object.values(game.players[i].resources).reduce((a, b) => a + b, 0) > 0);
+  return GameLogic.moveRobber(game, playerId, hex, victim === undefined ? null : game.players[victim].id);
+}
+
 // Color codes for console output
 const colors = {
   reset: '\x1b[0m',
@@ -312,7 +323,7 @@ async function runTests() {
   if (game.turnPhase === 'robber') {
     // Move robber somewhere
     const nonDesert = Object.keys(game.hexes).find(k => k !== game.robber);
-    GameLogic.moveRobber(game, currentPlayer.id, nonDesert, null);
+    robberTo(game, currentPlayer.id, nonDesert);
   }
 
   // ═══════════════════════════════════════════════════════════════════════
@@ -388,7 +399,7 @@ async function runTests() {
   }
   if (game.turnPhase === 'robber') {
     const nonDesert = Object.keys(game.hexes).find(k => k !== game.robber);
-    GameLogic.moveRobber(game, nextPlayer.id, nonDesert, null);
+    robberTo(game, nextPlayer.id, nonDesert);
   }
   
   // Buy more cards to test different types
@@ -409,7 +420,7 @@ async function runTests() {
 
     // Move robber
     const nonDesertHex = Object.keys(game.hexes).find(k => k !== game.robber);
-    result = GameLogic.moveRobber(game, nextPlayer.id, nonDesertHex, null);
+    result = robberTo(game, nextPlayer.id, nonDesertHex);
     assert(result.success, 'Moved robber');
     assert(game.robber === nonDesertHex, 'Robber position updated');
   }
@@ -560,7 +571,7 @@ async function runTests() {
   }
   if (game.turnPhase === 'robber') {
     const nonDesert = Object.keys(game.hexes).find(k => k !== game.robber);
-    GameLogic.moveRobber(game, trader.id, nonDesert, null);
+    robberTo(game, trader.id, nonDesert);
   }
   
   giveResources(trader, { brick: 2 });
@@ -825,7 +836,7 @@ async function runTests() {
   }
   if (testGame.turnPhase === 'robber') {
     const hex = Object.keys(testGame.hexes).find(k => k !== testGame.robber);
-    GameLogic.moveRobber(testGame, currentTestPlayer.id, hex, null);
+    robberTo(testGame, currentTestPlayer.id, hex);
   }
   
   currentTestPlayer.resources = { brick: 0, lumber: 0, wool: 0, grain: 0, ore: 0 };

@@ -3,6 +3,17 @@
 
 import * as GameLogic from '../shared/gameLogic.js';
 
+/**
+ * Move the robber as the rules require (F15): when someone on the hex holds
+ * a card, steal from them; otherwise steal from nobody.
+ */
+function robberTo(game, playerId, hex) {
+  const me = game.players.findIndex((p) => p.id === playerId);
+  const victim = GameLogic.getPlayersOnHex(game, hex, me)
+    .find((i) => Object.values(game.players[i].resources).reduce((a, b) => a + b, 0) > 0);
+  return GameLogic.moveRobber(game, playerId, hex, victim === undefined ? null : game.players[victim].id);
+}
+
 // Color codes for console output
 const colors = {
   reset: '\x1b[0m',
@@ -289,7 +300,7 @@ async function runTests() {
     // robber without stealing (no steal target needed).
     assert(game.turnPhase === 'robber', 'Turn phase is robber after a 7 (nobody over 7 cards)');
     const target = Object.keys(game.hexes).find((k) => k !== game.robber);
-    result = GameLogic.moveRobber(game, firstPlayer.id, target);
+    result = robberTo(game, firstPlayer.id, target);
     assert(result.success && game.turnPhase === 'main', 'Robber moved; turn phase back to main');
   }
   
