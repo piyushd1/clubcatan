@@ -1375,6 +1375,9 @@ export function placeSettlement(game, playerId, vKey) {
     if (game.setupPhase === 1) {
       giveInitialResources(game, vKey, playerIndex);
     }
+  } else {
+    // A settlement on an opponent's road splits it; recount everyone (F06).
+    updateLongestRoad(game);
   }
   
   checkWinner(game);
@@ -2218,71 +2221,92 @@ function deductResources(player, costs) {
 // LONGEST ROAD CALCULATION
 // ============================================================================
 
-/** 
- * Calculate a player's longest continuous road using Depth-First Search
- * 
- * Key rules:
- * - Roads must be connected to count
- * - Opponent settlements break road continuity at that vertex
- * - Own settlements do NOT break continuity
- * - Can traverse circular paths but each road segment only counts once per path
- * 
+/**
+ * A player's longest road per the official rules: the longest TRAIL through
+ * their own roads, where each road is used at most once and a fork doesn't
+ * add its branches together (a Y of three roads is 2, not 3). A trail may
+ * start or end at a corner holding an opponent's settlement or city but may
+ * not pass through it. Own buildings don't break a road.
+ *
+ * Roads and corners are reduced to physical ids first, because one physical
+ * edge or corner has several (hex, direction) keys.
+ *
+ * Worst case is exponential in the number of roads, but a player owns at
+ * most 15 and corners have at most 3 roads, so this stays well under a
+ * millisecond in practice.
+ *
  * @returns The length of the longest continuous road for this player
  */
 function calculateRoadLength(game, playerIndex) {
-  const playerEdges = Object.entries(game.edges)
-    .filter(([_, edge]) => edge.road && edge.owner === playerIndex)
-    .map(([key, _]) => key);
-  
-  if (playerEdges.length === 0) return 0;
-  
-  let maxLength = 0;
-  const visited = new Set();
-  
-  // Helper to get canonical edge key for visited tracking
-  function getCanonicalEdgeKey(eKey) {
-    const match = eKey.match(/e_(-?\d+)_(-?\d+)_(\d+)/);
-    if (!match) return eKey;
-    const equivs = getEquivalentEdges(parseInt(match[1]), parseInt(match[2]), parseInt(match[3]));
-    // Use the edge key with smallest coordinates as canonical
-    equivs.sort((a, b) => a.q - b.q || a.r - b.r || a.dir - b.dir);
-    return edgeKey(equivs[0].q, equivs[0].r, equivs[0].dir);
+  const seen = new Set();
+  /** @type {[string, string][]} each physical road as its two corner ids */
+  const roads = [];
+  for (const [eKey, edge] of Object.entries(game.edges)) {
+    if (!edge.road || edge.owner !== playerIndex) continue;
+    const e = parseEdgeKeyParts(eKey);
+    if (!e) continue;
+    const canon = canonicalEdgeId(e.q, e.r, e.dir);
+    if (seen.has(canon)) continue;
+    seen.add(canon);
+    const [a, b] = getEdgeVertices(e.q, e.r, e.dir).map(canonicalVertexId);
+    roads.push([a, b]);
   }
-  
-  function dfs(edgeKey, length) {
-    const canonical = getCanonicalEdgeKey(edgeKey);
-    if (visited.has(canonical)) return;
-    visited.add(canonical);
-    maxLength = Math.max(maxLength, length);
-    
-    // Get vertices of this edge
-    const match = edgeKey.match(/e_(-?\d+)_(-?\d+)_(\d+)/);
-    if (!match) return;
-    
-    const vertices = getEdgeVertices(parseInt(match[1]), parseInt(match[2]), parseInt(match[3]));
-    
-    for (const vKey of vertices) {
-      // Check if opponent has a settlement here (breaks road) - check all equivalent vertices
-      if (hasOpponentBuildingAtVertex(game, vKey, playerIndex)) continue;
-      
-      // Get adjacent edges and check for player's roads (checking all equivalents)
-      const adjEdges = getVertexEdges(vKey);
-      for (const adjEdge of adjEdges) {
-        const adjCanonical = getCanonicalEdgeKey(adjEdge);
-        if (!visited.has(adjCanonical) && hasPlayerRoadAtEdge(game, adjEdge, playerIndex)) {
-          dfs(adjEdge, length + 1);
-        }
-      }
+  if (roads.length === 0) return 0;
+
+  const incident = new Map(); // corner id -> road indices
+  roads.forEach(([a, b], i) => {
+    if (!incident.has(a)) incident.set(a, []);
+    if (!incident.has(b)) incident.set(b, []);
+    incident.get(a).push(i);
+    incident.get(b).push(i);
+  });
+  const blockedCache = new Map();
+  const blocked = (corner) => {
+    if (!blockedCache.has(corner)) blockedCache.set(corner, hasOpponentBuildingAtVertex(game, corner, playerIndex));
+    return blockedCache.get(corner);
+  };
+
+  const used = new Array(roads.length).fill(false);
+  let best = 0;
+  const walk = (at, length) => {
+    if (length > best) best = length;
+    if (blocked(at)) return; // can arrive here, can't pass through
+    for (const i of incident.get(at)) {
+      if (used[i]) continue;
+      used[i] = true;
+      const [a, b] = roads[i];
+      walk(a === at ? b : a, length + 1);
+      used[i] = false;
     }
-    
-    visited.delete(canonical);
-  }
-  
-  for (const startEdge of playerEdges) {
-    dfs(startEdge, 1);
-  }
-  
-  return maxLength;
+  };
+  roads.forEach(([a, b], i) => {
+    used[i] = true;
+    walk(b, 1); // start at a, head to b
+    walk(a, 1); // start at b, head to a
+    used[i] = false;
+  });
+  return best;
+}
+
+function parseEdgeKeyParts(eKey) {
+  const m = /^e_(-?\d+)_(-?\d+)_(\d)$/.exec(eKey);
+  return m ? { q: +m[1], r: +m[2], dir: +m[3] } : null;
+}
+
+/** One id per physical corner: the smallest of its equivalent (q, r, dir) keys. */
+function canonicalVertexId(vKey) {
+  const m = /^v_(-?\d+)_(-?\d+)_(\d)$/.exec(vKey);
+  if (!m) return vKey;
+  const eq = getEquivalentVertices(+m[1], +m[2], +m[3]);
+  eq.sort((x, y) => x.q - y.q || x.r - y.r || x.dir - y.dir);
+  return vertexKey(eq[0].q, eq[0].r, eq[0].dir);
+}
+
+/** One id per physical edge: the smallest of its equivalent (q, r, dir) keys. */
+function canonicalEdgeId(q, r, dir) {
+  const eq = getEquivalentEdges(q, r, dir);
+  eq.sort((x, y) => x.q - y.q || x.r - y.r || x.dir - y.dir);
+  return edgeKey(eq[0].q, eq[0].r, eq[0].dir);
 }
 
 /** Check if an opponent has a building at a vertex (breaks road continuity) */

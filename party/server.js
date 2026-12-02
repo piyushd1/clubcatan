@@ -504,9 +504,12 @@ const HANDLERS = {
     const playerId = this.requirePlayer(conn, ackId);
     const game = this.requireGame(conn, ackId);
     if (!playerId || !game) return;
+    const priorLongestRoad = game.longestRoadPlayer;
     const result = GameLogic.placeSettlement(game, playerId, vertexKey);
     if (result.success) {
       this.broadcast({ type: 'settlementPlaced', vertexKey, playerId });
+      // A settlement can cut someone's road and move Longest Road (F06).
+      this.maybeBroadcastAchievement('longestRoad', priorLongestRoad, game.longestRoadPlayer);
       await this.persist();
       this.broadcastGameState();
     }
