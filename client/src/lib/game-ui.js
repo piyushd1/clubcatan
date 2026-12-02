@@ -114,3 +114,18 @@ export function bankShortageMessage(msg) {
   if (!parts.length) return null;
   return `Bank ran short: ${parts.join('; ')}.`;
 }
+
+/**
+ * Why this table isn't an official Catan setup, or null when it is (F17).
+ * The base game is for 3-4 players and the 5-6 player board for 5-6. Other
+ * setups are allowed, just labelled.
+ */
+export function unofficialNote({ isExtended = false, playerCount = 0 } = {}) {
+  if (playerCount === 2) {
+    return 'Unofficial: Catan is made for 3 or more players. Two-player games use the same rules and run longer.';
+  }
+  if (isExtended && playerCount > 0 && playerCount < 5) {
+    return `Unofficial: the 5-6 player board with ${playerCount} player${playerCount === 1 ? '' : 's'}. There's more room, so games run longer.`;
+  }
+  return null;
+}

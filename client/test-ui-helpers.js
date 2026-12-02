@@ -11,6 +11,7 @@ import {
   shouldShowTradeDialog,
   rollSummary,
   bankShortageMessage,
+  unofficialNote,
 } from './src/lib/game-ui.js';
 import { describeEntryError, isRoomTaken, OFFLINE_HINT } from './src/lib/entry-errors.js';
 
@@ -93,6 +94,15 @@ assert(bankShortageMessage({ shortages: [{ resource: 'ore', owed: 2, paid: 0 }] 
 assert(bankShortageMessage({ shortages: [{ resource: 'grain', owed: 2, paid: 1 }] }) === "Bank ran short: only 1 Hay left, so that's all that was paid.", 'single player partly paid');
 assert(/Ore.*; .*Wood/.test(bankShortageMessage({ shortages: [{ resource: 'ore', owed: 3, paid: 0 }, { resource: 'lumber', owed: 2, paid: 0 }] })), 'two resources in one line');
 assert(bankShortageMessage({ shortages: [] }) === null && bankShortageMessage(null) === null, 'nothing to say: null');
+
+console.log('\nunofficialNote (F17)');
+assert(unofficialNote({ isExtended: false, playerCount: 3 }) === null, '3 players, base board: official');
+assert(unofficialNote({ isExtended: false, playerCount: 4 }) === null, '4 players, base board: official');
+assert(unofficialNote({ isExtended: true, playerCount: 5 }) === null && unofficialNote({ isExtended: true, playerCount: 6 }) === null, '5-6 players on the big board: official');
+assert(/^Unofficial: Catan is made for 3/.test(unofficialNote({ isExtended: false, playerCount: 2 })), '2 players: unofficial');
+assert(/^Unofficial: Catan is made for 3/.test(unofficialNote({ isExtended: true, playerCount: 2 })), '2 players on the big board: the 2-player note');
+assert(/5-6 player board with 4 players/.test(unofficialNote({ isExtended: true, playerCount: 4 })), 'big board with 4: unofficial, names the count');
+assert(unofficialNote() === null, 'no input: nothing');
 
 console.log(`\n${passed} passed, ${failed} failed\n`);
 process.exit(failed ? 1 : 0);

@@ -2,7 +2,7 @@ import { useMemo } from 'react';
 import { useGameStore } from '../stores/gameStore';
 import { Button, Card, FactionStripe, PlayerAvatar } from '../components/ui';
 import { Icons } from '../components/ui/icons';
-import { factionForSeat } from '../lib/game-ui';
+import { factionForSeat, unofficialNote } from '../lib/game-ui';
 
 /**
  * In-room, pre-start screen. Matches the "Multiplayer Lobby Var 1" mock at a
@@ -23,6 +23,8 @@ export function Lobby({ roomCode, playerId, onStart, onLeave, onCopy, busy }) {
   const enableSpecialBuild = game?.enableSpecialBuild ?? false;
   const maxPlayers = isExtended ? 6 : 4;
   const canStart = isHost && players.length >= 2 && !busy;
+  // Allowed, but labelled (F17): 2 players, or the big board with 2-4.
+  const unofficial = players.length >= 2 ? unofficialNote({ isExtended, playerCount: players.length }) : null;
 
   const expeditionMembers = useMemo(() => {
     const seats = Array.from({ length: maxPlayers }, (_, i) => players[i] ?? null);
@@ -67,6 +69,11 @@ export function Lobby({ roomCode, playerId, onStart, onLeave, onCopy, busy }) {
             <SettingRow label="Victory points" value={game?.victoryPointsToWin ?? 10} />
             <SettingRow label="Special build" value={enableSpecialBuild ? 'On' : 'Off'} />
           </ul>
+          {unofficial ? (
+            <p role="note" data-testid="unofficial-note" className="mt-3 rounded-md bg-surface-container px-3 py-2 text-sm text-on-surface-variant">
+              {unofficial}
+            </p>
+          ) : null}
         </Card>
 
         {/* Expedition members */}
@@ -86,7 +93,7 @@ export function Lobby({ roomCode, playerId, onStart, onLeave, onCopy, busy }) {
                   player={p}
                   seatIndex={i}
                   isYou={p.id === playerId}
-                  isHost={i === 0}
+                  isHost={p.id === hostId}
                 />
               ) : (
                 <EmptySeat key={`empty-${i}`} index={i} />
