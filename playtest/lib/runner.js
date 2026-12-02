@@ -151,7 +151,6 @@ export async function runGame(cfg) {
       stats.actions++;
       const seqBefore = bots.map((b) => b.client.stateSeq);
       const pre = host.client.state;
-      const turnOwnerId = pre?.players[pre.currentPlayerIndex]?.id;
       const res = await bot.client.call(type, payload);
       transcript.push({
         n: stats.actions,
@@ -170,10 +169,13 @@ export async function runGame(cfg) {
           addFinding('high', 'missing-broadcast', `no gameState broadcast within 3s after successful ${type}`);
         }
         const post = bot.client.state;
-        // Official rule: you can only win on your own turn.
-        if (post?.phase === 'finished' && pre?.phase !== 'finished' && post.winner !== turnOwnerId) {
+        // Official rule: you can only win on your own turn. Points gained on
+        // someone else's turn win when your turn starts, so the winner must
+        // own the turn AFTER the action (an endTurn can start the winner's turn).
+        const postOwnerId = post?.players?.[post.currentPlayerIndex]?.id;
+        if (post?.phase === 'finished' && pre?.phase !== 'finished' && post.winner !== postOwnerId) {
           const winner = post.players.find((p) => p.id === post.winner)?.name;
-          const owner = post.players.find((p) => p.id === turnOwnerId)?.name;
+          const owner = post.players.find((p) => p.id === postOwnerId)?.name;
           addFinding(
             'high',
             'win-off-turn',

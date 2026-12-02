@@ -2077,6 +2077,8 @@ export function endTurn(game, playerId) {
   game.currentPlayerIndex = (game.currentPlayerIndex + 1) % game.players.length;
   game.turnPhase = 'roll';
   game.diceRoll = null;
+  // Points they gained during others' turns count now (F07).
+  checkWinner(game);
   
   return { success: true };
 }
@@ -2112,6 +2114,8 @@ export function endSpecialBuild(game, playerId) {
     game.turnPhase = 'roll';
     game.diceRoll = null;
     game.hasRolledThisTurn = false;
+    // Points the next player gained during others' turns count now (F07).
+    checkWinner(game);
     return { success: true, specialBuildingPhaseEnded: true };
   }
   
@@ -2458,25 +2462,28 @@ function updateLargestArmy(game) {
 // ============================================================================
 
 /** 
- * Check if any player has won (10+ victory points)
- * When game ends, reveals all hidden VP cards and updates final scores
+ * Check whether the player whose turn it is has won (10+ victory points).
+ *
+ * Official rule: you can only win on your own turn. Points gained during
+ * someone else's turn (a Special Building purchase, a recount that hands you
+ * Longest Road) count, but the win waits until your turn starts, where
+ * endTurn / endSpecialBuild call this again (F07).
+ *
+ * When the game ends, every hidden VP card is revealed in the final scores.
  */
 function checkWinner(game) {
-  for (const player of game.players) {
-    // Total VP = visible VP + hidden VP from dev cards
-    const totalVP = player.victoryPoints + (player.hiddenVictoryPoints || 0);
-    if (totalVP >= 10) {
-      game.phase = 'finished';
-      game.winner = player.id;
-      
-      // Reveal ALL players' hidden VPs when game ends (so everyone can see final scores)
-      for (const p of game.players) {
-        const pTotalVP = p.victoryPoints + (p.hiddenVictoryPoints || 0);
-        p.victoryPoints = pTotalVP;
-        p.hiddenVictoryPoints = 0;
-      }
-      return;
-    }
+  if (game.phase === 'finished') return;
+  const player = game.players[game.currentPlayerIndex];
+  if (!player) return;
+  // Total VP = visible VP + hidden VP from dev cards
+  const totalVP = player.victoryPoints + (player.hiddenVictoryPoints || 0);
+  if (totalVP < 10) return;
+  game.phase = 'finished';
+  game.winner = player.id;
+  // Reveal ALL players' hidden VPs when game ends (so everyone can see final scores)
+  for (const p of game.players) {
+    p.victoryPoints = p.victoryPoints + (p.hiddenVictoryPoints || 0);
+    p.hiddenVictoryPoints = 0;
   }
 }
 

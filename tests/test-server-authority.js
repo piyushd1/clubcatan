@@ -641,6 +641,90 @@ function testRoadConnections() {
 }
 
 // ---------------------------------------------------------------------------
+// 8. Win timing
+// ---------------------------------------------------------------------------
+
+function testWinTiming() {
+  logSection('8. WIN TIMING — you can only win on your own turn (F07)');
+
+  function mainPhase(game, seat) {
+    game.phase = 'playing';
+    game.turnPhase = 'main';
+    game.hasRolledThisTurn = true;
+    game.currentPlayerIndex = seat;
+    game.setupTurn = null;
+  }
+
+  {
+    // Seat 2 holds Longest Road on a line of 5 around hex (0,0); seat 1 ties
+    // at 5 on hex (0,2) with 8 VP. On seat 0's turn, seat 0 settles on the
+    // middle of seat 2's road, which hands Longest Road (+2) to seat 1.
+    const game = lobbyGame();
+    GameLogic.startGame(game);
+    mainPhase(game, 0);
+    game.vertices['v_0_0_0'] = { building: 'settlement', owner: 2 };
+    for (let i = 0; i < 5; i++) game.edges[`e_0_0_${i}`] = { road: true, owner: 2 };
+    GameLogic.updateLongestRoad(game);
+    game.vertices['v_0_2_0'] = { building: 'settlement', owner: 1 };
+    for (let i = 0; i < 5; i++) game.edges[`e_0_2_${i}`] = { road: true, owner: 1 };
+    GameLogic.updateLongestRoad(game);
+    assert(game.longestRoadPlayer === 2, 'seat 2 holds Longest Road (tie, holder keeps it)');
+    game.players[1].victoryPoints = 8;
+    game.edges['e_0_1_4'] = { road: true, owner: 0 }; // reaches (0,0) v3
+    game.players[0].resources = { brick: 1, lumber: 1, wool: 1, grain: 1, ore: 0 };
+
+    const r = GameLogic.placeSettlement(game, game.players[0].id, 'v_0_0_3');
+    assert(r.success, `seat 0 cuts seat 2's road (${r.error ?? 'ok'})`);
+    assert(game.longestRoadPlayer === 1 && game.players[1].victoryPoints === 10, 'seat 1 takes Longest Road and reaches 10 VP');
+    assert(game.phase === 'playing' && !game.winner, "seat 1 does not win on seat 0's turn");
+
+    const e = GameLogic.endTurn(game, game.players[0].id);
+    assert(e.success && game.currentPlayerIndex === 1, "seat 0 ends the turn; it is seat 1's turn");
+    assert(game.phase === 'finished' && game.winner === game.players[1].id, 'seat 1 wins as their turn starts');
+  }
+
+  {
+    // Special Building: seat 2 buys a VP card in seat 0's turn and reaches 10.
+    const game = GameLogic.createGame('ROOM', { id: 'A', name: 'Alice' }, true, true);
+    for (const [id, name] of [['B', 'Bob'], ['C', 'Cara'], ['D', 'Dev'], ['E', 'Eve']]) GameLogic.addPlayer(game, { id, name });
+    GameLogic.startGame(game);
+    mainPhase(game, 0);
+    const end = GameLogic.endTurn(game, game.players[0].id);
+    assert(end.success && end.specialBuildingPhase, 'seat 0 ends the turn and Special Building starts');
+    game.specialBuildIndex = 2; // skip ahead to seat 2's slot
+    game.players[2].victoryPoints = 9;
+    game.players[2].resources = { brick: 0, lumber: 0, wool: 1, grain: 1, ore: 1 };
+    game.devCardDeck = ['victoryPoint'];
+    const buy = GameLogic.buyDevCard(game, game.players[2].id);
+    assert(buy.success && buy.card === 'victoryPoint', 'seat 2 buys a VP card in its Special Building slot');
+    assert(game.phase === 'playing' && !game.winner, "no win in someone else's turn");
+    // Seats 2..4 pass; the turn goes to seat 1.
+    for (const seat of [2, 3, 4]) GameLogic.endSpecialBuild(game, game.players[seat].id);
+    assert(game.currentPlayerIndex === 1 && game.phase === 'playing', "seat 1's turn: still no winner");
+    // Seat 1 plays and ends; everyone passes their slot; seat 2's turn starts.
+    game.turnPhase = 'main';
+    game.hasRolledThisTurn = true;
+    GameLogic.endTurn(game, game.players[1].id);
+    for (const seat of [2, 3, 4, 0]) GameLogic.endSpecialBuild(game, game.players[seat].id);
+    assert(game.currentPlayerIndex === 2, "it is seat 2's turn");
+    assert(game.phase === 'finished' && game.winner === game.players[2].id, 'seat 2 wins as its own turn starts');
+  }
+
+  {
+    // The current player still wins the moment they reach 10.
+    const game = lobbyGame();
+    GameLogic.startGame(game);
+    mainPhase(game, 0);
+    game.players[0].victoryPoints = 9;
+    game.players[0].resources = { brick: 0, lumber: 0, wool: 1, grain: 1, ore: 1 };
+    game.devCardDeck = ['victoryPoint'];
+    GameLogic.buyDevCard(game, game.players[0].id);
+    assert(game.phase === 'finished' && game.winner === game.players[0].id, 'reaching 10 on your own turn wins at once');
+    assert(game.players[0].victoryPoints === 10 && game.players[0].hiddenVictoryPoints === 0, 'hidden VP revealed in the final score');
+  }
+}
+
+// ---------------------------------------------------------------------------
 // Run
 // ---------------------------------------------------------------------------
 
@@ -652,6 +736,7 @@ try {
   testRobber();
   testLateArrivals();
   testRoadConnections();
+  testWinTiming();
 } catch (err) {
   log(`\nTest error: ${err.stack}`, 'red');
   failed++;
