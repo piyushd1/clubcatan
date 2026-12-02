@@ -8,7 +8,9 @@ import { useGameStore } from './stores/gameStore';
 import { useRoom, leaveRoom } from './hooks/useRoom';
 import { friendlyError, OFFLINE, TIMEOUT } from './lib/partykit-client';
 import { useScreenWakeLock } from './hooks/useScreenWakeLock';
+import { useOnline } from './hooks/useOnline';
 import { generateRoomCode } from './lib/room-code';
+import { describeEntryError, isRoomTaken, OFFLINE_HINT } from './lib/entry-errors';
 import {
   getActiveGame,
   saveActiveGame,
@@ -41,6 +43,9 @@ function joinTokenFor(roomCode) {
 /** Re-bind errors that mean the seat really is gone; everything else is retried. */
 const SEAT_GONE_ERRORS = new Set(['Game not found', 'Player not found in game', 'Invalid seat secret']);
 const RETRY_DELAYS_MS = [2000, 4000, 8000];
+
+/** How long a fresh create/join waits for its socket to open (U22). */
+const OPEN_TIMEOUT_MS = 12_000;
 
 function loadSession() {
   try {
@@ -76,7 +81,15 @@ function App() {
   const [session, setSession] = useState(loadSession);
   const [defaultName, setDefaultName] = useState('');
   const [busy, setBusy] = useState(false);
+  // Home-screen failure banner: { text, retry, attempt } (U22).
   const [error, setError] = useState(null);
+  const online = useOnline();
+
+  // A create/join in flight. Its socket is open but there is no seat yet, so
+  // the home screen (and the form the player filled in) stays up until the
+  // server says yes. No room code is shown for a room that may never exist.
+  const [pending, setPending] = useState(null); // { roomCode } | null
+  const roomCode = session?.roomCode ?? pending?.roomCode ?? null;
 
   // Who this socket should be on the server: a seat (playerId + secret), a
   // spectator slot, or nobody yet (fresh create/join in progress). The socket
@@ -147,7 +160,7 @@ function App() {
     clientRef.current?.reconnectNow();
   }, []);
 
-  const { client, status, bound } = useRoom(session?.roomCode, { identity, onBound, onBindError });
+  const { client, status, bound } = useRoom(roomCode, { identity, onBound, onBindError });
   const clientRef = useRef(null);
   useEffect(() => { clientRef.current = client; }, [client]);
   // Dev-only escape hatch for poking the protocol from DevTools:
@@ -183,76 +196,124 @@ function App() {
   }, []);
 
 
+  // ---- Invite links -------------------------------------------------------
+  // ?room=CODE from a shared link. Kept until the player is actually seated
+  // in that game (or chooses otherwise), so a failed join can be retried.
+  const [invitedCode, setInvitedCode] = useState(() => {
+    try {
+      return new URL(window.location.href).searchParams.get('room')?.toUpperCase() || null;
+    } catch { return null; }
+  });
+  const clearInvite = useCallback(() => {
+    setInvitedCode(null);
+    try {
+      const url = new URL(window.location.href);
+      if (url.searchParams.has('room')) {
+        url.searchParams.delete('room');
+        window.history.replaceState({}, '', url.toString());
+      }
+    } catch {}
+  }, []);
+
+  // ---- Create / join -----------------------------------------------------
+
+  /** Wait for the socket of `code` (opened by useRoom) to be open. */
+  const openClientFor = (code) =>
+    waitFor(() => {
+      const c = clientRef.current;
+      return c && c.roomCode === code && c.isOpen ? c : null;
+    }, { timeoutMs: OPEN_TIMEOUT_MS });
+
+  /** A create/join failed: close its socket and say why on the home screen. */
+  const failEntry = useCallback(async (err, attempt) => {
+    const { text, retry } = describeEntryError(err, attempt);
+    await leaveRoom();
+    setPending(null);
+    setError({ text, retry, attempt });
+  }, []);
+
+  /** The server gave us a seat: this is the moment the session exists. */
+  const seatTaken = useCallback(async (roomCode, playerName, result, { host = false } = {}) => {
+    if (result?.gameState) setGame(result.gameState);
+    const s = { roomCode, playerId: result.playerId, secret: result.secret, name: playerName };
+    clearInvite();
+    setSession(s);
+    saveSession(s);
+    setPending(null);
+    await saveActiveGame(roomCode, result.gameState).catch(() => {});
+    await upsertRecentRoom({
+      code: roomCode,
+      ...(host ? { host: playerName } : {}),
+      playerId: result.playerId,
+      secret: result.secret,
+      name: playerName,
+    }).catch(() => {});
+  }, [setGame, clearInvite]);
+
   const handleCreate = useCallback(async ({ playerName, isExtended, enableSpecialBuild }) => {
+    const attempt = { kind: 'create', playerName, isExtended, enableSpecialBuild };
+    if (!navigator.onLine) {
+      setError({ text: OFFLINE_HINT, retry: false, attempt });
+      return;
+    }
     setBusy(true);
     setError(null);
     try {
-      const roomCode = generateRoomCode();
       await saveProfile({ nickname: playerName });
-      // Open the room first — the createGame call needs an active socket.
-      const nextSession = { roomCode, playerId: null, name: playerName };
-      setSession(nextSession);
-      saveSession(nextSession);
-      // Wait for useRoom to bind a PartyKit client and open the socket.
-      await waitFor(() => (clientRef.current?.isOpen ? clientRef.current : null));
-      const c = clientRef.current;
-      const result = await c.call('createGame', { playerName, isExtended, enableSpecialBuild });
-      c.markBound();
-      if (result?.gameState) setGame(result.gameState);
-      const finalSession = { ...nextSession, playerId: result.playerId, secret: result.secret };
-      setSession(finalSession);
-      saveSession(finalSession);
-      await saveActiveGame(roomCode, result.gameState);
-      await upsertRecentRoom({ code: roomCode, host: playerName, playerId: result.playerId, secret: result.secret, name: playerName });
+      // The code names the room on the server, so the client picks it; it is
+      // shown only once the server has created the game there.
+      for (let tries = 0; ; tries++) {
+        const roomCode = generateRoomCode();
+        setPending({ roomCode });
+        const c = await openClientFor(roomCode);
+        try {
+          const result = await c.call('createGame', { playerName, isExtended, enableSpecialBuild });
+          c.markBound();
+          await seatTaken(roomCode, playerName, result, { host: true });
+          break;
+        } catch (err) {
+          if (isRoomTaken(err) && tries < 2) continue; // vanishingly rare code clash
+          throw err;
+        }
+      }
     } catch (err) {
-      setError(friendlyError(err, 'Could not create expedition'));
-      await leaveRoom();
-      setSession(null);
-      saveSession(null);
+      await failEntry(err, attempt);
     } finally {
       setBusy(false);
     }
-  }, [setGame]);
+  }, [seatTaken, failEntry]);
 
   // When a join is rejected because the game's already underway, we surface
   // a "Spectate instead?" prompt rather than bouncing back to Landing.
   const [spectatePrompt, setSpectatePrompt] = useState(null);
 
   const handleJoin = useCallback(async ({ roomCode, playerName }) => {
+    const attempt = { kind: 'join', roomCode, playerName };
+    if (!navigator.onLine) {
+      setError({ text: OFFLINE_HINT, retry: false, attempt });
+      return;
+    }
     setBusy(true);
     setError(null);
     try {
       await saveProfile({ nickname: playerName });
-      const nextSession = { roomCode, playerId: null, name: playerName };
-      setSession(nextSession);
-      saveSession(nextSession);
-      await waitFor(() => (clientRef.current?.isOpen ? clientRef.current : null));
-      const c = clientRef.current;
+      setPending({ roomCode });
+      const c = await openClientFor(roomCode);
       const result = await c.call('joinGame', { playerName, joinToken: joinTokenFor(roomCode) });
       c.markBound();
-      if (result?.gameState) setGame(result.gameState);
-      const finalSession = { ...nextSession, playerId: result.playerId, secret: result.secret };
-      setSession(finalSession);
-      saveSession(finalSession);
-      await saveActiveGame(roomCode, result.gameState);
-      await upsertRecentRoom({ code: roomCode, playerId: result.playerId, secret: result.secret, name: playerName });
+      await seatTaken(roomCode, playerName, result);
     } catch (err) {
-      const msg = friendlyError(err, 'Could not join expedition');
-      if (msg.startsWith('already_started:')) {
-        // Don't tear down the session yet — we still have the open socket.
-        // Ask the user if they want to spectate; handleSpectate or Cancel
-        // finalizes the flow.
+      if ((err?.message || '').startsWith('already_started:')) {
+        // Keep the open socket: the player may watch instead. handleSpectate
+        // or Cancel finishes the flow.
         setSpectatePrompt({ roomCode, playerName });
       } else {
-        setError(msg);
-        await leaveRoom();
-        setSession(null);
-        saveSession(null);
+        await failEntry(err, attempt);
       }
     } finally {
       setBusy(false);
     }
-  }, [setGame]);
+  }, [seatTaken, failEntry]);
 
   const handleSpectate = useCallback(async () => {
     if (!spectatePrompt) return;
@@ -261,28 +322,35 @@ function App() {
     setBusy(true);
     try {
       const c = clientRef.current;
+      if (!c?.isOpen) throw new Error(OFFLINE);
       const result = await c.call('joinAsSpectator', { playerName });
       c.markBound();
       if (result?.gameState) setGame(result.gameState);
       const spectSession = { roomCode, playerId: null, name: playerName, spectator: true };
+      clearInvite();
       setSession(spectSession);
       saveSession(spectSession);
+      setPending(null);
     } catch (err) {
-      setError(friendlyError(err, 'Could not spectate'));
-      await leaveRoom();
-      setSession(null);
-      saveSession(null);
+      await failEntry(err, { kind: 'join', roomCode, playerName });
     } finally {
       setBusy(false);
     }
-  }, [spectatePrompt, setGame]);
+  }, [spectatePrompt, setGame, clearInvite, failEntry]);
 
   const cancelSpectatePrompt = useCallback(async () => {
     setSpectatePrompt(null);
     await leaveRoom();
-    setSession(null);
-    saveSession(null);
+    setPending(null);
   }, []);
+
+  /** Banner Retry: run the failed create/join again with the same details. */
+  const retryEntry = useCallback(() => {
+    const a = error?.attempt;
+    if (!a) return;
+    if (a.kind === 'create') handleCreate(a);
+    else handleJoin(a);
+  }, [error, handleCreate, handleJoin]);
 
   /**
    * Leave the current room. In the lobby the seat is given up on the server
@@ -328,10 +396,11 @@ function App() {
 
   const handleRejoin = useCallback((entry) => {
     setError(null);
+    clearInvite(); // a deliberate Rejoin wins over a pending invite
     const s = { roomCode: entry.code, playerId: entry.playerId, secret: entry.secret, name: entry.name };
     setSession(s);
     saveSession(s);
-  }, []);
+  }, [clearInvite]);
 
   const handleCopy = useCallback(async () => {
     if (!session?.roomCode) return;
@@ -356,27 +425,27 @@ function App() {
     }
   }, [client, pushNotification]);
 
-  // Pick up ?room=CODE from the URL on first load (shared link). Stored in
-  // state so Landing can pre-fill Join mode. We leave the URL param alone —
-  // clearing it would make the link un-recopyable mid-session.
-  const [invitedCode, setInvitedCode] = useState(() => {
-    try {
-      return new URL(window.location.href).searchParams.get('room')?.toUpperCase() || null;
-    } catch { return null; }
-  });
-
-  // Clear the invite once the user is in a room, so leaving the room doesn't
-  // accidentally re-prefill the join form with the code they just left.
+  // An invite link for a different game than the one this phone is seated
+  // in: ask before switching, instead of silently dropping the new code (U23).
+  const [invitePrompt, setInvitePrompt] = useState(null); // { invited, current } | null
   useEffect(() => {
-    if (session?.roomCode && invitedCode) {
-      setInvitedCode(null);
-      try {
-        const url = new URL(window.location.href);
-        url.searchParams.delete('room');
-        window.history.replaceState({}, '', url.toString());
-      } catch {}
-    }
-  }, [session, invitedCode]);
+    if (!invitedCode || !session?.roomCode) return;
+    if (invitedCode === session.roomCode) clearInvite(); // already there
+    else setInvitePrompt({ invited: invitedCode, current: session.roomCode });
+  }, [invitedCode, session?.roomCode, clearInvite]);
+
+  const stayInCurrentGame = useCallback(() => {
+    setInvitePrompt(null);
+    clearInvite();
+  }, [clearInvite]);
+
+  const openInvitedGame = useCallback(async () => {
+    // Same as a confirmed leave: a lobby seat is given up, a started game's
+    // seat is kept for Rejoin. The invite stays, so the home screen opens on
+    // the Join form with the new code filled in.
+    setInvitePrompt(null);
+    await performLeave();
+  }, [performLeave]);
 
   // ---- Render ----
   const phase = game?.phase;
@@ -399,6 +468,15 @@ function App() {
           onLeave={async () => { setLeavePrompt(null); await performLeave(); }}
         />
       ) : null}
+      {invitePrompt && session?.roomCode ? (
+        <InvitePrompt
+          invited={invitePrompt.invited}
+          current={invitePrompt.current}
+          inLobby={phase === 'waiting' && !session.spectator}
+          onStay={stayInCurrentGame}
+          onOpen={openInvitedGame}
+        />
+      ) : null}
       {/* Only outside a game: it covered buttons on the board, and an iOS
           install mid-game starts a fresh app with none of this tab's storage. */}
       {!session?.roomCode ? createPortal(<PWAInstallHint />, document.body) : null}
@@ -414,6 +492,9 @@ function App() {
           invitedCode={invitedCode}
           busy={busy}
           error={error}
+          online={online}
+          onRetry={retryEntry}
+          onDismissError={() => setError(null)}
           onCreate={handleCreate}
           onJoin={handleJoin}
           recentGames={recentGames}
@@ -430,7 +511,7 @@ function App() {
   if (!game) {
     return (
       <>
-        <ConnectingCard code={session.roomCode} status={status} trouble={bindTrouble} onRetry={retryNow} onLeave={handleLeave} />
+        <ConnectingCard code={session.roomCode} status={status} online={online} trouble={bindTrouble} onRetry={retryNow} onLeave={handleLeave} />
         {overlays}
       </>
     );
@@ -470,7 +551,7 @@ function SpectatePrompt({ name, onSpectate, onCancel, busy }) {
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-on-surface/50 backdrop-blur-sm px-4">
       <div className="w-full max-w-sm bg-surface rounded-xl p-6 shadow-ambient flex flex-col gap-4">
         <div>
-          <p className="text-xs font-bold uppercase tracking-[0.25em] text-on-surface/50">Expedition in Progress</p>
+          <p className="text-xs font-bold uppercase tracking-[0.25em] text-on-surface/50">Game in progress</p>
           <h2 className="text-xl font-bold text-on-surface mt-1">This game has already started.</h2>
           <p className="text-sm text-on-surface-variant mt-2">
             You can still watch. Spectators see the board and moves but can't take actions.
@@ -534,17 +615,57 @@ function LeavePrompt({ kind, onStay, onLeave }) {
   );
 }
 
-function ConnectingCard({ code, status, trouble, onRetry, onLeave }) {
+function InvitePrompt({ invited, current, inLobby, onStay, onOpen }) {
+  return createPortal(
+    <div className="fixed inset-0 z-50 flex items-end justify-center bg-on-surface/50 px-4 pb-[max(16px,env(safe-area-inset-bottom))] sm:items-center">
+      <div
+        role="alertdialog"
+        aria-modal="true"
+        aria-labelledby="invite-title"
+        aria-describedby="invite-body"
+        className="w-full max-w-sm rounded-xl bg-surface p-6 shadow-ambient flex flex-col gap-4"
+      >
+        <div>
+          <h2 id="invite-title" className="text-xl font-bold text-on-surface">You were invited to {invited}</h2>
+          <p id="invite-body" className="mt-2 text-sm text-on-surface-variant">
+            {`You\u2019re still seated in ${current}. `}
+            {inLobby
+              ? 'Opening the new game gives up your seat in that lobby.'
+              : 'Your seat there stays, and you can rejoin it from the home screen.'}
+          </p>
+        </div>
+        <div className="flex justify-end gap-2">
+          <button
+            type="button"
+            onClick={onStay}
+            className="min-h-[44px] rounded-xl px-5 text-sm font-bold text-on-surface-variant hover:bg-surface-container"
+          >Stay</button>
+          <button
+            type="button"
+            onClick={onOpen}
+            autoFocus
+            className="min-h-[44px] rounded-xl bg-primary px-5 text-sm font-extrabold text-on-primary shadow-ambient"
+          >Open the new game</button>
+        </div>
+      </div>
+    </div>,
+    document.body
+  );
+}
+
+function ConnectingCard({ code, status, online = true, trouble, onRetry, onLeave }) {
+  // "Reconnecting" only for a socket that was open and dropped; useRoom
+  // reports 'closed' only after a first open.
   const label =
-    trouble ? 'Still trying to reach the table…' :
-    status === 'connecting' ? 'Connecting…' :
-    status === 'open' ? 'Finding your seat…' :
-    status === 'closed' ? 'Reconnecting…' :
-    'Connecting…';
+    !online ? 'You\u2019re offline. Waiting for a connection\u2026' :
+    trouble ? 'Still trying to reach the table\u2026' :
+    status === 'open' ? 'Finding your seat\u2026' :
+    status === 'closed' ? 'Reconnecting\u2026' :
+    'Connecting\u2026';
   return (
     <main className="min-h-dvh bg-surface flex items-center justify-center px-6">
       <div className="max-w-sm w-full flex flex-col items-center gap-6 text-center">
-        <p className="text-xs font-bold uppercase tracking-[0.25em] text-on-surface/50">Expedition {code}</p>
+        <p className="text-xs font-bold uppercase tracking-[0.25em] text-on-surface/50">Game {code}</p>
         <div className="flex items-center gap-3 text-on-surface-variant" role="status">
           <span className="inline-block h-3 w-3 rounded-full bg-outline animate-pulse" aria-hidden="true" />
           <span className="text-sm font-semibold">{label}</span>
@@ -590,7 +711,7 @@ function NotificationsOverlay({ items }) {
 /** Tiny polling helper — used to wait for the socket handshake right after we
  *  bind a roomCode to the session. Resolves with the value the predicate returns
  *  or rejects after `timeoutMs`. */
-function waitFor(predicate, { timeoutMs = 5000, intervalMs = 50 } = {}) {
+function waitFor(predicate, { timeoutMs = OPEN_TIMEOUT_MS, intervalMs = 50 } = {}) {
   return new Promise((resolve, reject) => {
     const start = Date.now();
     const tick = () => {

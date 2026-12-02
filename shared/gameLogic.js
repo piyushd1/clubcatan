@@ -903,13 +903,15 @@ export function createGame(gameId, hostPlayer, isExtended = false, enableSpecial
 
 /** Add a player to an existing game (before game starts) */
 export function addPlayer(game, player) {
+  // "Started" before "full": a late arrival at a full, running game is
+  // offered spectating, which keys off this error (F21/U23).
+  if (game.phase !== 'waiting') {
+    return { success: false, error: 'Game already started' };
+  }
+
   const maxPlayers = game.maxPlayers || 4;
   if (game.players.length >= maxPlayers) {
     return { success: false, error: 'Game is full' };
-  }
-  
-  if (game.phase !== 'waiting') {
-    return { success: false, error: 'Game already started' };
   }
   
   game.players.push({

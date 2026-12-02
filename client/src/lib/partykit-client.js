@@ -305,6 +305,8 @@ function createClient(roomCode, host, { getIdentity = () => null, onBound, onBin
 
   function close() {
     closedByUs = true;
+    opened = false; // a closed client must never look usable (isOpen)
+    bound = false;
     stopPinging();
     socket.removeEventListener('open', onOpen);
     socket.removeEventListener('close', onClose);

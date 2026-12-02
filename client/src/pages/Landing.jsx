@@ -11,9 +11,22 @@ import { JoinExpeditionForm } from '../components/landing/JoinExpeditionForm';
  * Pure presentational — all async work (opening a PartyKit room, RPC-ing the
  * server) happens in App.jsx via `onCreate`/`onJoin` callbacks.
  */
-export function Landing({ defaultName = '', invitedCode = null, onCreate, onJoin, busy, error, recentGames = [], onRejoin }) {
+export function Landing({
+  defaultName = '',
+  invitedCode = null,
+  onCreate,
+  onJoin,
+  busy,
+  error = null,
+  online = true,
+  onRetry,
+  onDismissError,
+  recentGames = [],
+  onRejoin,
+}) {
   // A shared `?room=XXXXXX` link drops straight into Join mode with the code
-  // pre-filled. User only has to type their name.
+  // pre-filled. User only has to type their name. This screen stays mounted
+  // while a create/join is in flight, so a failure keeps the form as filled.
   const [mode, setMode] = useState(invitedCode ? 'join' : null);
 
   return (
@@ -24,6 +37,36 @@ export function Landing({ defaultName = '', invitedCode = null, onCreate, onJoin
           <h1 className="mt-2 text-5xl font-extrabold tracking-display text-primary">ClubCatan</h1>
           <p className="mt-2 text-sm text-on-surface-variant">Catan for your group, built for phones.</p>
         </header>
+
+        {error ? (
+          <div role="alert" className="flex items-start gap-3 rounded-xl border-l-4 border-secondary bg-surface-container px-4 py-3 text-on-surface">
+            <p className="flex-1 text-sm font-semibold">{error.text}</p>
+            {error.retry && online ? (
+              <button
+                type="button"
+                onClick={onRetry}
+                disabled={busy}
+                className="min-h-[44px] shrink-0 rounded-full bg-secondary px-4 text-sm font-extrabold text-on-secondary disabled:opacity-40"
+              >Retry</button>
+            ) : null}
+            <button
+              type="button"
+              onClick={onDismissError}
+              aria-label="Dismiss"
+              className="-m-1 shrink-0 rounded-full p-3 text-on-surface-variant"
+            >
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" aria-hidden="true">
+                <path d="M6 6l12 12M18 6l-12 12" />
+              </svg>
+            </button>
+          </div>
+        ) : null}
+
+        {!online ? (
+          <p role="status" className="rounded-xl bg-surface-container px-4 py-3 text-sm font-semibold text-on-surface-variant">
+            You&rsquo;re offline. Creating or joining a game needs a connection.
+          </p>
+        ) : null}
 
         {mode === null && recentGames.length > 0 ? (
           <section aria-labelledby="your-games" className="flex flex-col gap-2">
@@ -72,7 +115,7 @@ export function Landing({ defaultName = '', invitedCode = null, onCreate, onJoin
                 defaultName={defaultName}
                 onCreate={onCreate}
                 busy={busy}
-                error={error}
+                offline={!online}
               />
             ) : (
               <JoinExpeditionForm
@@ -80,7 +123,7 @@ export function Landing({ defaultName = '', invitedCode = null, onCreate, onJoin
                 invitedCode={invitedCode}
                 onJoin={onJoin}
                 busy={busy}
-                error={error}
+                offline={!online}
               />
             )}
           </Card>

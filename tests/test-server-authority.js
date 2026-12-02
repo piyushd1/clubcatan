@@ -537,6 +537,34 @@ function testRobber() {
 }
 
 // ---------------------------------------------------------------------------
+// 6. Late arrivals
+// ---------------------------------------------------------------------------
+
+function testLateArrivals() {
+  logSection('6. LATE ARRIVALS — a started game says "started" even when full');
+
+  // Full and started: the client offers spectating only for this error.
+  const full = GameLogic.createGame('ROOM', { id: 'A', name: 'Alice' });
+  for (const [id, name] of [['B', 'Bob'], ['C', 'Cara'], ['D', 'Dev']]) GameLogic.addPlayer(full, { id, name });
+  GameLogic.startGame(full);
+  const r1 = GameLogic.addPlayer(full, { id: 'E', name: 'Eve' });
+  assert(!r1.success && r1.error === 'Game already started', `full started game → "${r1.error}"`);
+  assert(full.players.length === 4, 'no seat added');
+
+  // Full lobby, not started: still "full".
+  const lobby = GameLogic.createGame('ROOM', { id: 'A', name: 'Alice' });
+  for (const [id, name] of [['B', 'Bob'], ['C', 'Cara'], ['D', 'Dev']]) GameLogic.addPlayer(lobby, { id, name });
+  const r2 = GameLogic.addPlayer(lobby, { id: 'E', name: 'Eve' });
+  assert(!r2.success && r2.error === 'Game is full', `full lobby → "${r2.error}"`);
+
+  // Started with a free seat: "started".
+  const open = lobbyGame();
+  GameLogic.startGame(open);
+  const r3 = GameLogic.addPlayer(open, { id: 'E', name: 'Eve' });
+  assert(!r3.success && r3.error === 'Game already started', `started game with a free seat → "${r3.error}"`);
+}
+
+// ---------------------------------------------------------------------------
 // Run
 // ---------------------------------------------------------------------------
 
@@ -546,6 +574,7 @@ try {
   testSetupIntegrity();
   testPayloadValidation();
   testRobber();
+  testLateArrivals();
 } catch (err) {
   log(`\nTest error: ${err.stack}`, 'red');
   failed++;

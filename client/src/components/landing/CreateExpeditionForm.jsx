@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Button } from '../../components/ui';
 import { LandingField } from './LandingField';
 import { LandingToggle } from './LandingToggle';
@@ -10,12 +10,19 @@ import { LandingToggle } from './LandingToggle';
  */
 const SPECIAL_BUILD_AVAILABLE = false;
 
-export function CreateExpeditionForm({ defaultName = '', onCreate, busy, error }) {
+export function CreateExpeditionForm({ defaultName = '', onCreate, busy, offline = false }) {
   const [name, setName] = useState(defaultName);
   const [extended, setExtended] = useState(false);
   const [specialBuild, setSpecialBuild] = useState(false);
 
-  const canSubmit = name.trim().length > 0;
+  // The saved name loads from IndexedDB after mount; fill it in unless the
+  // player has already typed.
+  const nameTouched = useRef(false);
+  useEffect(() => {
+    if (!nameTouched.current && defaultName) setName(defaultName);
+  }, [defaultName]);
+
+  const canSubmit = name.trim().length > 0 && !offline;
 
   const submit = (e) => {
     e.preventDefault();
@@ -35,7 +42,7 @@ export function CreateExpeditionForm({ defaultName = '', onCreate, busy, error }
         <input
           className="field-input"
           value={name}
-          onChange={(e) => setName(e.target.value)}
+          onChange={(e) => { nameTouched.current = true; setName(e.target.value); }}
           autoFocus
           autoComplete="nickname"
           placeholder="Name or nickname"
@@ -63,10 +70,8 @@ export function CreateExpeditionForm({ defaultName = '', onCreate, busy, error }
         ) : null}
       </div>
 
-      {error ? <p className="text-sm font-semibold text-secondary">{error}</p> : null}
-
       <Button size="lg" type="submit" disabled={!canSubmit || busy}>
-        {busy ? 'Working…' : 'Start Planning'}
+        {busy ? 'Connecting…' : 'Start Planning'}
       </Button>
     </form>
   );

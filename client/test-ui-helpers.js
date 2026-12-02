@@ -10,6 +10,7 @@ import {
   findWinner,
   shouldShowTradeDialog,
 } from './src/lib/game-ui.js';
+import { describeEntryError, isRoomTaken, OFFLINE_HINT } from './src/lib/entry-errors.js';
 
 let passed = 0;
 let failed = 0;
@@ -51,6 +52,21 @@ const declined = { ...offer, responses: { 'uuid-b': 'decline' } };
 assert(shouldShowTradeDialog(declined, 1, 'uuid-b') === false, 'player who declined no longer sees it');
 assert(shouldShowTradeDialog(declined, 2, 'uuid-c') === true, 'other players still see it after one decline');
 assert(shouldShowTradeDialog({ ...offer, responses: undefined }, 1, 'uuid-b') === true, 'missing responses map is tolerated');
+
+console.log('\ndescribeEntryError (home-screen banner, U22)');
+const conn = describeEntryError(new Error('Timed out'), { kind: 'join', roomCode: 'UIQY0X' });
+assert(/Couldn.t reach the game/.test(conn.text) && conn.retry === true, 'open timeout → connection message with Retry');
+assert(describeEntryError(new Error('TIMEOUT')).retry === true, 'call timeout → Retry');
+assert(describeEntryError(new Error('OFFLINE')).retry === true, 'offline → Retry');
+assert(describeEntryError(new Error('Connection closed')).retry === true, 'socket closed → Retry');
+const missing = describeEntryError(new Error('Game not found'), { kind: 'join', roomCode: 'UIQY0X' });
+assert(missing.text === 'No game with code UIQY0X. Check the code.' && missing.retry === false, 'unknown code names the code, no Retry');
+const full = describeEntryError(new Error('Game is full'), { kind: 'join', roomCode: 'UIQY0X' });
+assert(/UIQY0X/.test(full.text) && /most players/.test(full.text) && full.retry === false, 'full lobby says so, no Retry');
+assert(describeEntryError(new Error('Name is too long')).text === 'Name is too long', 'other server messages pass through');
+assert(/create/.test(describeEntryError(null, { kind: 'create' }).text), 'empty error on create → generic create message');
+assert(isRoomTaken(new Error('A game already exists in this room')) && !isRoomTaken(new Error('Game is full')), 'room-code clash is detected');
+assert(/offline/i.test(OFFLINE_HINT), 'offline hint mentions being offline');
 
 console.log(`\n${passed} passed, ${failed} failed\n`);
 process.exit(failed ? 1 : 0);
