@@ -1,0 +1,632 @@
+{
+  "learnings": [
+    {
+      "source": "play:2p-standard-duel",
+      "learnings": [
+        "Run playtest/reports/run-2026-11-30T05-54-44-uykw: 4 of 4 games finished, 0 aborted, 0 harness findings. There were 0 rejections of normal bot moves (no desync). All 51 of 51 probes were rejected. The 51 'ok:false' rows: out-of-turn endTurn 8 and rollDice 8 ('Not your turn'); 'No discard in progress' 6; 'Only host can shuffle the board' 6; 'Not in special building phase' 4; 'Trade requires 4:1 ratio for brick' 4; 'Can only shuffle before game starts' 3; 'No trade offer' 3; 'Only host can start the game' 3; 'Cannot build now' 2; 'Game already started' 2; 'Must move robber to a different hex' 1; 'Location occupied' 1.",
+        "This case is builder (Ada) vs random (Bob), so it is not competitive. Ada won 4 of 4 (seat 1 in 3 games, seat 2 in game 4). Final VP 10-3, 10-2, 10-4, 10-6, an average margin of 6.25. Total turns were 44/104/98/115, and Ada won on her own turn 23/53/50/58 (average 46). Note that the summary's 'turns' counts completed endTurns across both players and leaves out the winning turn.",
+        "In all 4 games the winner held Longest Road. Replaying the transcripts gives Ada's final road lengths as 5/8/13/13. Games 2-4 were won with exactly 4 cities plus Longest Road; game 1 with 3 cities, Longest Road and Largest Army (3 knights).",
+        "Dice are fair. The run's 365 rolls give chi2 = 10.96 (df 10; the 5% cutoff is 18.31), even though 7s came up only 13.7% of the time (50 rolls) against an expected 16.7%. Per game, 7s were 8.9% / 13.3% / 12.1% / 17.2%. 360k engine rolls repeated 6 times gave chi2 between 6.15 and 23.25 (1 run of 6 above the 5% cutoff, which is chance) and 7s at 16.54-16.80%. The engine uses crypto.getRandomValues (gameLogic.js:282-286).",
+        "Robber in 2p: there were 68 robber moves (50 from 7s, 18 from knights). All 25 of Ada's moves stole from Bob, because in 2p any well-chosen robber hex hits the one opponent. Bob's random hex picks stole nothing 23 of 43 times. In builder-vs-builder sims, 100% of robber moves hit the opponent. Each player loses 8.1-8.8 cards a game to theft in 2p vs 5.1-5.4 in 4p. The robber blocks about 10.7% of potential production in both.",
+        "Discards: 15 discards totalling 66 cards (Ada 11 discards / 49 cards, Bob 4 / 17). In game 4 Ada discarded 7 times (31 cards) across 20 sevens. In sims, 2p players discard less than 4p players (7.7 vs 13.1 cards a game) because hands grow more slowly.",
+        "Trading in 2p: Ada made all 42 proposals (every one 1-for-1) and 11 were accepted (26%). Bob made 0, because the random bot has no proposeTrade action. Bank trades far outnumber player trades: 105 vs 11. All 75 of Ada's bank trades were 4:1 (the builder ignores ports in setup); Bob made 16 at 4:1 and 14 at 3:1. In builder-vs-builder sims, 2p trades are accepted 20-22% of the time vs 52-56% in 4p, because the single partner loses by accepting.",
+        "Dev cards: 28 bought (Ada 15, Bob 13) and 24 played: 18 knights, 3 monopolies, 2 road building, 1 year of plenty. Monopoly is weak in 2p because it can only take what one opponent holds: sim average haul was 0.9-1.2 cards in 2p vs 3.7-4.0 in 4p (the bot also names the resource it needs, not the one the opponent holds).",
+        "2p game length is mostly built into the rules, not caused by the bots. Each player collects on 2 rolls per round instead of 4, so the winner needs about 38 own turns in 2p vs about 22 in 4p, with similar total cards per player (69.3 vs 69.5). The game as a whole runs about 74 turns in 2p vs about 85 in 4p.",
+        "No meaningful first-player advantage in 2p: seat 1 won 56.5% of 200 sims with the stock bot and 45.5% of 200 with the patched bot, 51% combined.",
+        "2p setup and flow are correct: snake order A,B,B,A (transcript #1, actions 1-10), starting resources from the second settlement only (gameLogic.js:1347-1349), and a pre-roll knight returns to the roll phase (counted 1-2 times per game). enableSpecialBuild:true has no effect in 2p because SBP only runs when isExtended and there are more than 4 players (gameLogic.js:2053).",
+        "Bot bug (harness, not game): the builder's 'no settlement spot' check is wrong. brain.js:274 calls legalSettlementSpots → GL.canPlaceSettlement, which also checks resources (gameLogic.js:1299-1302). So whenever the bot can't afford a settlement it decides there is no spot and spends brick and lumber on random roads (brain.js:277). In game 2 Ada laid 13 roads between own turns 20 and 42 before her third settlement at turn 43. In game 4 she placed 13 roads before her first new settlement at turn 42. Fixing just this check cuts 2p own-turns-to-win from 42.9 to 37.9 in sims.",
+        "The harness cannot find the two high-severity bugs. invariants.js:154-156 trusts the engine's cached roadLength (finding 1), and runner.js:350-381 settles every trade offer before the proposer acts again (finding 2). No bot ever builds a settlement on an opponent's road (0 cases in 300 2p and 150 4p sims).",
+        "22% of probes (11 of 51) were rejected by a different check than the one they target. 'late shuffleBoard' hit the host check 6 of 9 times and 'restart started game' 3 of 5 times, because runner.js:186-187 sends them from the current player, who may not be the host. 'settle occupied vertex' hit 'Cannot build now' 2 of 3 times because it fires during the roll phase (runner.js:206-211).",
+        "Transcripts record only ok/error (runner.js:138-145), not the ack result. Dice totals, dev cards drawn and stolen resources can't be read from transcripts, only from the per-game histogram."
+      ],
+      "statsNotes": "Command: node playtest/run.mjs --only 2p-standard-duel --repeat 4. Output: playtest/reports/run-2026-11-30T05-54-44-uykw (summary.md, findings.json = [], games.jsonl, transcripts/*.jsonl; all 4 transcripts analysed, #1 read end to end). Per game: #1 PTUS6O 44 turns, 153 actions, 7 probes; #2 PT23E9 104/371/16; #3 PT27X5 98/367/19; #4 PTE3T9 115/402/9. Analysis and repro scripts are in /tmp/playtest-2p-standard-duel/: analyze.mjs and timeline.mjs (transcript stats), replay-lr-check.mjs (replays placements to look for Longest Road cuts), dice-fairness.mjs, repro-lr-settlement-cut.mjs, repro-lr-win-on-opponent-turn.mjs, repro-red-number-adjacency.mjs, repro-trade-robber-edges.mjs, repro-stale-trade-desync.mjs (the only repro that talks to the live local server; it creates its own throwaway rooms), and sim.mjs with brain-stock.mjs / brain-patched.mjs (in-process engine sims using the harness Brain: 200-300 2p games and 100-150 4p games per setup; numbers vary a few percent between runs). Sim figures come from in-process engine play, not the server."
+    },
+    {
+      "source": "play:3p-standard-mixed",
+      "learnings": [
+        "Run playtest/reports/run-2026-11-30T05-54-46-hki8: 3 of 3 games finished, 0 aborted, 0 harness findings. 1,277 actions; all 45 probes were rejected; 0 non-probe rejections. The bots only ever send legal moves, so engine failure paths (like 'Offer no longer valid') are never hit.",
+        "Turns to win were 83, 107 and 88 (mean 92.7 turns, about 31 rounds each). Each game took 3.1-4.8 s of wall time at about 4.6 actions per turn.",
+        "Winners: Bea (trader) twice with 11 and 10 VP, Ada (builder) once with 10. Runner-up had 7, 8 and 9 VP. Cal (random) finished on 2, 3 and 2 VP and built no settlement beyond its 2 setup ones in any game, so this 3-player case is really a builder-vs-trader duel.",
+        "How each game was won: #1 Bea went from 9 to 11 by playing her 3rd knight (Largest Army) at n=384 and the game ended before the robber moved. #2 Bea won with a city at n=481. #3 Ada won with a settlement at n=412, one action after Bea (9 VP) accepted Ada's trade (kingmaking).",
+        "Dice look fair. The 281 harness rolls give chi2 = 17.96 (df 10; 5% critical value 18.31). 200,000 rolls through GL.rollDice give chi2 = 5.88 (/tmp/playtest-3p-standard-mixed/dice_fairness.mjs). Per-game sevens still swung widely: 21 of 84 rolls (25%), 20 of 108 (18.5%), 9 of 89 (10%).",
+        "Player trades: 91 proposed, 33 accepted (36.3%), 58 declined by everyone, 0 cancelled. Bea proposed 67 and got 25 accepted (37%); Ada proposed 24 and got 8 (33%). Every offer was 1 card for 1 card (brain.js:307-310).",
+        "Bank trades: 91 in total (24, 34, 33), of which 72 were 4:1, 13 were 3:1 and 6 were 2:1. Every port trade was made by the random bot. The builder and trader never sat on a port because setup choice scores pips only (brain.js:126-129).",
+        "Ports work end to end. The server accepted every port ratio the bots computed from view.tradeRatios. Cal's port trades match where Cal settled: v_2_-1_2 (3:1 port, game #1), v_-2_0_4 (lumber 2:1, game #2), v_1_1_2 (3:1) plus v_1_-2_1 (grain 2:1, game #3). All 9 standard ports are adjacent coastal vertex pairs on one land hex, 4 generic and 5 specific (/tmp/playtest-3p-standard-mixed/ports.mjs).",
+        "Dev cards bought: 6, 0 and 14. Game #2 went 107 turns without a single dev-card purchase. Discards: 5, 11 and 2; the trader bot hoards (9-card discard at #1 n=304). Robber moved 61 times, 50 of them with a steal.",
+        "Roads: Ada used all 15 roads in every game, mostly random branches. Combined with the fork bug, the engine reported Ada's road as 15 long in game #3 when the true length was 10.",
+        "Special Building Phase never runs in a 3-player game (gameLogic.js:2053 requires isExtended and more than 4 players), even though the harness passes enableSpecialBuild:true. All 7 'endSpecialBuild outside SBP' probes were rejected as expected.",
+        "These are harness gaps, not game bugs. The trader strategy is the builder plus a higher chance to trade (brain.js:302) and has no port logic. Bots answer trades in join order, not seat order (runner.js:354). Bots accept trades without looking at the proposer's VP (brain.js:386-398). The 'late shuffleBoard' probe was only ever sent by non-hosts, 5 times, so it tests the host check and never the phase check."
+      ],
+      "statsNotes": "Run: playtest/reports/run-2026-11-30T05-54-46-hki8 (3 games, 3p-standard-mixed; seats were Ada→Cal→Bea, Ada→Cal→Bea and Cal→Ada→Bea). The harness found nothing; every finding above comes from repro scripts in /tmp/playtest-3p-standard-mixed/: analyze.mjs, ports.mjs, dice_fairness.mjs, trade_mutate_on_fail.mjs, ws_trade_desync.mjs, longest_road_fork.mjs, road_break.mjs, replay_longest_road.mjs, rule_deviations.mjs and ws_seat_hijack.mjs. The two ws_* scripts only connected to the local ws://127.0.0.1:8787 server and opened throwaway rooms there (PR*/PH*). No repo files were changed, and nothing was committed or deployed."
+    },
+    {
+      "source": "play:4p-standard-all-styles",
+      "learnings": [
+        "Harness run playtest/reports/run-2026-11-30T05-54-51-k1yf: 3/3 games finished, 0 aborts, 0 harness findings, 0 rejections of bot moves. All 31 probes were rejected with sensible errors: 'Not your turn' x6, 'Location occupied' x2, 'Cannot build now' x3, 'Only host can start the game' x4, 'Game already started' x2, 'Only host can shuffle the board' x3, 'Not in special building phase' x4, 'No trade offer' x3, 'Trade requires 4:1 ratio for brick' x2, 'Must move robber to a different hex' x1, 'No discard in progress' x1. The harness's zero findings are misleading: invariants.js trusts the engine's roadLength, so the Longest Road bugs are invisible to it.",
+        "Pacing on the server: 64, 54 and 82 endTurns (16, 13.5 and 20.5 rounds), about 2-4 s and 256-385 actions per game. Final VP: G1 Cal(trader) 10-4-2-2, G2 Bea(aggro) 10-4-3-2, G3 Bea(aggro) 10-8-5-3. In the 300-game in-process replica (sim-300.txt): 85.4 endTurns on average (21.4 rounds), median 84, range 33-167. 86% of games leave at least one player at 3 VP or less, and losers average 4.8 VP, so games are lopsided.",
+        "Dice are fair: 203 server rolls give chi-square about 4.8 (10 df, critical value 18.3) with 17.2% sevens. 25,921 sim rolls give chi-square 11.13 with 16.7% sevens. Game 1 had 16 sevens in 65 rolls (24.6%), causing 5 discard events; trader Cal discarded 4 times.",
+        "Strategy balance over 300 sim games: trader wins 46% (139), aggro 29% (86), builder 25% (75), random 0%; average final VP 8.13 / 6.96 / 6.68 / 2.68. Seat had no consistent effect: wins by seat [69,75,79,77], and an earlier 300-game run gave [85,78,71,66].",
+        "Trading: server games had 58 proposals and 24 accepted (41%). Trader Cal made 34 of the 58 and got 15 accepted. Sim: 24.2 proposals and 12.3 accepted per game (51%). Bots accept 1:1 trades they don't need 30% of the time (brain.js:397), and that gift economy is why the trader wins so often.",
+        "Bank trades: 49 across the 3 server games (10/11/28); sim average 25.3 per game. Ports are almost never used: only 5 of 49 server bank trades used a port (Dee 3:1 once, Bea 2:1 four times), because setup placement ignores ports (brain.js:126-129).",
+        "Dev cards: 23 bought on the server (3/15/5). Bea (aggro) bought 11 in G2 and played 5 knights, the only Largest Army of the three games. Sim buys per game: aggro 5.18, trader 3.38, builder 2.99, random 1.43. Plays over 300 games: knight 2017, monopoly 294, yearOfPlenty 283, roadBuilding 279.",
+        "Longest Road / Largest Army churn (sim): Longest Road is held in 99% of games, changes hands 1.52 times per game (max 6) and is first claimed at median turn 40 (about round 10). Largest Army appears in 76% of games, changes 0.83 times per game (max 3), first claimed at median turn 55. Winners held Longest Road 59% of the time and Largest Army 37%. All of the Longest Road churn is distorted by the branch overcount: the holder disagreed with the correct one in 223/300 games.",
+        "Winners build up, not out: on average they have 0.90 settlements and 3.10 cities on the board, plus 1.03 VP cards. The builder bot's nextGoal() (brain.js:80-86) chases cities whenever any settlement exists. In server G1, builder Ada asked for ore 7 times, never built past her 2 setup settlements, and finished on 2 VP after 16 rounds.",
+        "Robber: 46 robber moves on the server, 6 with no steal. In G1, random bot Dee moved the robber onto its own hex 2,0 four times out of four (it is the only strategy allowed to rob itself, brain.js:165).",
+        "Bot-driven play never triggers the settlement-cut path on purpose: only 18 settlement placements in 300 sim games shortened anyone's road. The harness needs a road-cutting behaviour to exercise the second Longest Road bug.",
+        "In 4-player standard games, enableSpecialBuild:true does nothing: the Special Building Phase requires isExtended && players > 4 (gameLogic.js:2053). No SBP traffic occurred apart from the endSpecialBuild probe.",
+        "Probes often don't test what their label says: 'settle occupied vertex' fired in roll phase three times and was rejected by the phase gate ('Cannot build now') instead of the occupancy check; 'restart started game' fired by non-hosts four times and hit 'Only host can start the game'."
+      ],
+      "statsNotes": "Server data: 3 games from `node playtest/run.mjs --only 4p-standard-all-styles --repeat 3`, written to playtest/reports/run-2026-11-30T05-54-51-k1yf (summary.md, games.jsonl, findings.json = [], 3 transcripts read in full). Large-N numbers come from /tmp/playtest-4p-standard-all-styles/sim.mjs, an in-process copy of runner.js's decision loop driving the real shared/gameLogic.js and playtest/lib/brain.js with the same line-up (Ada builder, Bea aggro, Cal trader, Dee random). The 300-game output is saved in /tmp/playtest-4p-standard-all-styles/sim-300.txt. Boards, dice and seats are random per run, so sim counts move by a few percent between runs: illegitimate Longest Road wins were 31, 43 and 50 per 300 across runs, and trader win share stayed at 46-48%. The server was not started, stopped or modified, and no repo files were changed. All repros live in /tmp/playtest-4p-standard-all-styles/: longest-road-branch.mjs, replay-roads.mjs + oracle.mjs, settlement-cut.mjs, bank-supply.mjs, red-adjacency.mjs, minor-rules.mjs, test22.mjs, verify-patch.mjs + gameLogic.patched.mjs, lr-tests-patched.mjs."
+    },
+    {
+      "source": "play:4p-standard-chaos",
+      "learnings": [
+        "No problems in the run itself. `node playtest/run.mjs --only 4p-standard-chaos --repeat 3 --probe-rate 0.15` finished 3/3 games (playtest/reports/run-2026-11-30T05-54-52-epk1) with 0 harness findings, 0 aborts, 0 stalls, 0 ack timeouts and 0 invariant violations. There were also 0 rejections of moves the engine called legal, across 4,408 transcript entries.",
+        "Since there were no harness findings or aborted games, step 3 (root-causing them) had nothing to work on.",
+        "All 546 probes were rejected. Error counts: 72 'Not in special building phase', 69 'No trade offer', 64 'Not your turn' (endTurn), 57 'No discard in progress', 51 'Not your turn' (rollDice), 47 'Only host can start the game', 45 'Only host can shuffle the board', 43 'Location occupied', 41 'Cannot build now', 19 'Trade requires 4:1 ratio for brick', 14 'Game already started', 10 'Can only shuffle before game starts', 7 'Must move robber to a different hex', 4 'Trade requires 3:1 ratio for brick', 3 'Complete setup first'.",
+        "My own live battery (/tmp/playtest-4p-standard-chaos/live-probes.mjs, 228 probes in setup, roll, main, robber and discard phases) covered out-of-turn build, buy, trade and dev-card moves, spectator actions, malformed payloads (negative, string or 1e9 amounts, unknown resources, `__proto__` keys, off-board keys) and discard / robber edge cases. Every probe was rejected with a specific message, and no rejection triggered a gameState broadcast. The only exception was the prototype-name message types, which never got an ack.",
+        "Concurrency is safe: the Durable Object serializes messages. Three concurrent endTurn calls gave 'ok | Not your turn | Not your turn'; two concurrent rollDice gave 'ok | Cannot roll now'.",
+        "Random bots make games very long. Turns to win were 363, 236 and 546 (about 59-137 turns per player), and wall time was 9.2s, 3.3s and 6.3s. A 200-game in-process replica had median 284 turns (p25 217, p75 367, max 1436). These are not human-like game lengths.",
+        "Dice look fair. Over 1,148 rolls, chi² = 12.01 (df 10; the 5% cutoff is 18.31). Sevens were 16.3% pooled (13.5%, 20.3%, 16.5% per game) against 16.7% expected; the simulation gave 16.70%. The engine uses crypto.getRandomValues (gameLogic.js:282-286).",
+        "Final VP spreads were 10/8/6/5, 10/8/4/2 and 10/8/8/8. Winners got 3, 5 and 4 VP from outside the board (Longest Road, Largest Army, VP cards). In the simulation, the winner held Largest Army in 121/200 games and Longest Road in 102/200; the median runner-up scores were 7/4/3.",
+        "Dev cards: every live game emptied the 25-card deck, with all 20 non-VP cards played (14 knights each game). In game #2 the winner Ran3 bought 16 of the 25 cards and played 9 knights. The deck ran out in 99 of 200 simulated games.",
+        "Bank trades: 205, 74 and 266 (0.48 per turn pooled), split 393 at 4:1, 83 at 3:1 and 69 at 2:1. Player trades: 0 proposed and 0 accepted, because the random brain never proposes (brain.js:317-361).",
+        "Robber and discards: 229 robber moves (187 sevens plus 42 knights), 159 with a steal and 70 with no stealable victim. There were 214 discards for 187 sevens, totalling 1,173 cards (5.5 on average, 13 at most). Random bots hoard cards.",
+        "Special Building is effectively off in this case. The 4p config passes enableSpecialBuild:true, but the engine only starts SBP when isExtended && players>4 (gameLogic.js:2053). The real client always sends false for standard games (CreateExpeditionForm.jsx:21). So all 72 'endSpecialBuild outside SBP' probes test a phase this configuration can never reach.",
+        "Reading game #2 end to end (/tmp/playtest-4p-standard-chaos/game2-compact.txt) showed correct snake setup, knights before and after the roll, sevens rolled right after a pre-roll knight, off-turn discards before the robber, Road Building and Year of Plenty resolving, and port ratios matching what was built. The random brain also makes wasteful round-trip bank trades, e.g. Ran1 at n=617-619 trading 4 wool for brick and then 4 brick for wool.",
+        "Harness versus game bugs: none of the 546 probe rejections show a game bug. My two 'accepted' probes in the first live-probes run were mistakes in my own probes (I picked a hex the victim was on, and a discard the player could pay). With those fixed the server answered 'That player has no building on this hex' and 'Not enough brick'.",
+        "Harness probes often hit a different check than their label says. 'restart started game' and 'late shuffleBoard' are sent by the current player, who is usually not the host, so 47 of 61 and 45 of 55 hit the host check rather than the phase check. 'settle occupied vertex' has no turn-phase guard, so 41 of 84 failed with 'Cannot build now'. 'discard when not required' only fires outside the discard phase, so 'You do not need to discard' is never tested (runner.js:186-213)."
+      ],
+      "statsNotes": "Run dir: playtest/reports/run-2026-11-30T05-54-52-epk1 (3 games, 0 findings).\n\nRepro and evidence files in /tmp/playtest-4p-standard-chaos/:\n- repro-rules.mjs / .out: engine repros A, A2, B, C, D, E, F, G\n- live-trade-desync.mjs / .out: live desync against the local server\n- live-probes.mjs / .out: 228-probe live battery\n- repro-proto-types.mjs: prototype-name message types\n- replay-geometry.mjs / .out: transcript replay for through-roads and road cuts\n- trace-vertex.mjs: per-vertex action trace\n- sim-chaos.mjs / .out: 200-game in-process replica\n- game2-compact.txt: game #2 rendered one line per turn\n\nThe simulation uses unseeded crypto dice, so a re-run gives slightly different numbers. The first 200-game run had median 311 turns and 97/200 games over 19 of one resource; the saved run says 284 and 76/200.\n\nThe live repros created rooms PTDS*, PTPB* on the local wrangler dev server only. I did not start, stop, rebuild or deploy anything, and I did not commit."
+    },
+    {
+      "source": "play:4p-standard-competitive",
+      "learnings": [
+        "Live run (playtest/reports/run-2026-11-30T05-54-44-bh7n): 3/3 games finished, 0 harness findings, 0 rejections of normal moves, 45 probes all rejected. Winners and turn counts: Ada 73, Cal 85, Dee 85. Turn counts include every seat, so that is 18-21 rounds. Final VP: 10/9/4/3, 10/8/6/5, 10/9/6/4, so the runner-up had 9 VP in 2 of 3 games.",
+        "2 of the 3 live games were won by a Knight played before rolling that claimed Largest Army (game #2 n=393 Cal, game #3 n=414 Dee). The game ends with turnPhase='robber' and the robber unmoved. The client covers this with GameOverOverlay (Board.jsx:471).",
+        "Offline sim, 400 four-builder games (sim.mjs): mean game length 92.8 turns (median 93, p10 65, p90 119), about 23.6 rounds. Winning margin was 1 VP in 96/400 (24%) and the runner-up had at least 9 VP in 98/400. Mean final VP 10 / 7.07 / 5.53 / 4.08.",
+        "Seat order makes no difference: wins by seat were [101, 99, 97, 103].",
+        "How games are won (sim): city upgrade 42%, settlement 31%, road claiming Longest Road 12.5%, buying a VP card 9.5%, Knight claiming Largest Army about 5%. Winners held Longest Road 56% of the time and Largest Army 35%. Longest Road is held by someone at the end of 99% of games. Winners held 0.8 VP cards on average.",
+        "Economy: about 32 bank trades per game live (30/31/35), 29.1 in the sim. Player trades: 54 proposed and 40 accepted live (74%), 54% accepted in the sim. Dev cards bought: 12.7 per game live (17/13/8), 12.5 in the sim. The 25-card deck ran out in only 5 of 400 games.",
+        "Dice are fair. Live sample of 244 rolls: chi-square 16.64 with 10 degrees of freedom (p about 0.08, just noise; 6s at 18.9% and 11s at 9.0% look high). Sim: 37,088 rolls, chi-square 14.02 (below the 18.31 cutoff), 7s at 16.7%. Rolls use crypto.getRandomValues (gameLogic.js:282-286).",
+        "Settlement spots don't actually run out; it's a bot artifact. At game end the board still has 18.6 open distance-legal corners on average (min 8 of 54), yet there were 1,400 moments in 200 games where a bot could afford a settlement and had none it could reach. Players build only 1.07 settlements after setup but 2.13 cities, so these games are city- and dev-card-heavy compared with human play.",
+        "The settlement-dependent rules are barely exercised by random play. The live transcripts contain no settlement that cuts an opponent's road chain, and the sim found only 7 stale Longest Road events in 800 games and no off-turn wins. Roads built through opponent buildings, by contrast, happen in about 45% of games.",
+        "The board stores 114 vertex keys and 114 edge keys for 54 physical corners and 72 physical edges. brain.legalSettlementSpots therefore returns up to 3 keys per corner, so any spot count must be de-duplicated with areVerticesEqual.",
+        "The transcripts don't record dice totals, resources gained, steal results or VP, so the VP race can't be rebuilt from them; I had to rebuild it offline. stats.turns counts only completed turns, so the winning turn is missing (game #1: 74 rolls, turns=73)."
+      ],
+      "statsNotes": "Live run: node playtest/run.mjs --only 4p-standard-competitive --repeat 3, output in playtest/reports/run-2026-11-30T05-54-44-bh7n. 3 games, 0 findings, 0 aborts, 1,172 actions, 45 probes (all rejected), 244 rolls. Repro and analysis scripts are in /tmp/playtest-4p-standard-competitive/: analyze_transcripts.mjs (per-player action counts), replay_transcripts.mjs (rebuilds the board from transcripts and flags roads through opponent buildings and chain cuts), repro_rules.mjs (rule repros R1-R6 run directly against shared/gameLogic.js), repro_seat_hijack.mjs (reconnect takeover, run against the local server only, in its own room), and sim.mjs (offline 4-builder simulation using playtest/lib/brain.js on gameLogic.js, mirroring runner.js; results from runs of 400, 400 and 200 games). The sim's off-turn-win and stale-Longest-Road counts come from bot play, which rarely builds settlements; R2/R3 prove those code paths exist. Nothing in the repo was modified, nothing was committed, and the server was not restarted."
+    },
+    {
+      "source": "play:5p-extended-sbp-on",
+      "learnings": [
+        "Run playtest/reports/run-2026-11-30T05-54-44-oig4: 2/2 games finished, 0 harness findings, 0 non-probe rejections, all 54 probes rejected. Game 1: Cal (trader) won with 11 VP in 76 turns (15.2 rounds). The game ended on a pre-roll knight that took Largest Army from 9 VP. Game 2: Eve (builder) won with 10 VP in 93 turns (18.6 rounds). In simulation (60 games): mean 82-84 turns, median 84-85, range 43-142.",
+        "VP spread was wide: game 1 final 11/8/4/3/3, game 2 10/8/6/4/2 (first minus last = 8 in both). In simulation the winner averaged 10.1-10.2 VP and the spread averaged 7.7. Both builder bots and the random bot often finished at 2-4 VP.",
+        "SBP order was correct in all 169 windows (76 + 93): slots run in seat order starting left of the player who ended, and the next turn goes to the player after the ender. Engine repro confirms wrap-around: 'seat4 ends -> SBP slots 0,1,2,3 -> next seat 0'. diceRoll and hasRolledThisTurn are reset when the handoff happens.",
+        "SBP build rules are correct in the engine (repro-sbp-legality.mjs, repro-sbp-settlement.mjs). The ender cannot build or buy ('Cannot build now' / 'Cannot buy now'). A player outside their slot cannot build or call endSpecialBuild ('Not your turn to special build'). The slot player is blocked from bank trades, player trades, and dev-card plays ('Not your turn'). Roads, cities, dev cards, and connected settlements are allowed; unconnected settlements are rejected ('Must be connected to your road'). Building after your own slot ended is rejected. With SBP off, a 5-player endTurn hands off normally.",
+        "Bots never placed a settlement during SBP in either server game (SBP actions: game 1 upgradeToCity 4, buyDevCard 13, placeRoad 7; game 2 buyDevCard 24, placeRoad 6, upgradeToCity 1). Over 60 simulated games they placed 105-114.",
+        "SBP carries a large share of building. Dev cards bought in SBP vs the main phase: 13 vs 10 and 24 vs 10 in the server games; 816-855 vs 479-510 in simulation (about 63% in SBP). In game 1, 4 of the 8 cities were built in SBP. In simulation about 39% of cities, about 43% of settlements and about 39% of roads were built in SBP.",
+        "Dice look fair: 170 rolls, chi-square 9.27 with 10 degrees of freedom (critical value 18.31 at p=0.05). 7s came up 28 times (16.5% vs 16.7% expected). The biggest gaps were 5 (15.3% vs 11.1%) and 12 (4.7% vs 2.8%).",
+        "Trading: 17 proposals with 11 accepted (65%) and 30 with 18 accepted (60%). Bank trades: 23 and 38 per game (0.30 and 0.41 per turn), all 4:1 or port-rate. Robber moves: 25 and 36 (14 sevens in each game; the rest were knights). Dev cards played: 15 and 25.",
+        "Every rejection in the transcripts was a probe: discardCards 'No discard in progress' x10, startGame 'Only host can start the game' x10 and 'Game already started' x1, endTurn/rollDice 'Not your turn' x11, shuffleBoard 'Only host can shuffle the board' x5 and 'Can only shuffle before game starts' x1, respondToTrade 'No trade offer' x5, endSpecialBuild 'Not in special building phase' x4, bankTrade wrong ratio x3, placeSettlement 'Location occupied' x2 and 'Cannot build now' x2.",
+        "Harness vs game bugs: none of the findings came from a bad bot request. The SBP deadlock is invisible to the harness because the harness speaks the protocol directly and the real PWA cannot send endSpecialBuild. The harness's devCardsBought stat (10 per game) leaves out SBP purchases (runner.js:326 never counts them, only :396 does), so actual purchases were 23 and 34.",
+        "Several probes hit an earlier check and never reach the rule they are named for. 'restart started game' got 'Only host can start the game' 10 of 11 times, 'late shuffleBoard' got 'Only host' 5 of 6 times, and 'settle occupied vertex' got 'Cannot build now' 2 of 4 times (e.g. game 1 n=699, fired during the roll phase). Because the harness only checks ok:false, those rules go untested.",
+        "The extended board's base components are correct: 30 hexes in rows of 3-4-5-6-5-4-3, terrain 5 hills / 6 forest / 6 pasture / 6 fields / 5 mountains / 2 deserts, 28 tokens (2,12 x2; 3-11 x3), and the robber starts on a desert. All 11 harbors are on valid coastal edges."
+      ],
+      "statsNotes": "Run dir: playtest/reports/run-2026-11-30T05-54-44-oig4 (2 games, 0 findings, 0 aborted, 1671 actions, 54 probes all rejected). Repros in /tmp/playtest-5p-extended-sbp-on/: setup.mjs (5p extended helper), repro-sbp-client-deadlock.mjs, repro-sbp-devcard-delay.mjs, repro-sbp-win-offturn.mjs, repro-sbp-legality.mjs, repro-sbp-settlement.mjs, repro-extended-components.mjs, analyze.mjs (transcript SBP-order and action tally), sim.mjs (in-process 60-game engine and Brain simulation; run as `node sim.mjs 60`, about 16 s). Simulation numbers come from the engine directly, not the server, and use simplified trade responses. Harness devCardsBought undercounts because SBP purchases are excluded."
+    },
+    {
+      "source": "play:6p-extended-sbp-on",
+      "learnings": [
+        "Harness result: `node playtest/run.mjs --only 6p-extended-sbp-on --repeat 2` produced run-2026-11-30T05-54-51-a5gg with 2/2 games finished, 0 findings, 0 aborts, 0 non-probe rejections. An extra `--repeat 6` (run-2026-11-30T06-01-36-7i4a) also had 0 findings. Across all 8 games, 255 probes were sent and 0 accepted.",
+        "The zero-finding result is misleading for this case. The two most serious problems (no SBP UI, and wins during SBP) are invisible to the harness: it calls endSpecialBuild directly and never checks whose turn the win happened on. Game #5 of the second run (PT4917, n=991) actually ended with Bea winning during Eve's SBP.",
+        "Game length: 6p extended with SBP on took 69-112 turns (mean 85, about 14 rounds of 6) on the live server. Over 60 in-process sim games: mean 90.2 turns (median 90, range 44-155), about 972 engine actions per game. Bots finish a game in 4-9 s. A human-time estimate (my assumption: ~60 s per active turn plus ~5 s per SBP pass) is roughly 2 hours per game.",
+        "Dice are fair: 686 rolls over 8 live games gave chi-square 6.66 with df=10 (5% critical value 18.31). 7 came up 16.6% vs 16.7% expected. The biggest gaps were 6 at 15.5% vs 13.9% and 2 at 3.6% vs 2.8%.",
+        "VP spread: winner beat second place by 1-6 VP (live margins 2,2,2,4,6,3,3,1; sim mean 2.6). Last place is usually the random bot stuck at its 2 setup VP (sim last-place median 2).",
+        "Winners by strategy, sim with SBP on (60 games): trader 29 (two bots), builder 24 (two bots), aggro 7, random 0. Live 8 games: trader Cal 3, aggro Bea 3, builder Eve 2. With SBP off, traders won 40/60.",
+        "Trading: 252 player-trade proposals and 168 accepts (67%) over 8 live games. Each proposal produced up to 5 responses (857 respondToTrade calls). The high accept rate comes from bots offering 1:1 and accepting whenever it helps. Bank trades averaged 28.8 per game: 184 at 4:1, 27 at 3:1, 19 at 2:1, so ports are rarely used.",
+        "Dev cards: 211 bought over 8 live games, 133 (63%) during SBP. One game bought 31 of the 34 cards, and in sim the deck ran out in 16/60 games. Plays: 122 knights, 8 Road Building, 9 Year of Plenty, 9 Monopoly. Knight-heavy partly because the deck has 23 knights.",
+        "SBP changes the economy. In sim, cards lost to 7s per game fell from 86.5 (SBP off: 5191 cards over 1079 discard events) to 65.6 (SBP on: 3939 over 855), because players spend between turns. Average game length did not drop with SBP for these bots (90.2 vs 82.5 turns), probably because SBP purchases go into dev cards that stay locked for a turn. Treat this as a bot artifact.",
+        "SBP activity: 22-43 of each game's 69-94 SBP windows contained at least one build or buy. Per seat, only about 8% of SBP slots did anything. Roads and dev cards dominate SBP spending (sim: 1056 roads, 1007 dev cards, 211 cities, 119 settlements).",
+        "Rejection strings seen, all from probes (0 from bot moves): 'Not your turn' (79), 'No discard in progress' (33), 'Only host can shuffle the board' (32), 'Only host can start the game' (26), 'No trade offer' (26), 'Cannot build now' (25), 'Not in special building phase' (11), 'Trade requires 4:1 ratio for brick' (7), 'Can only shuffle before game starts' (5), 'Location occupied' (5), 'Game already started' (4), 'Trade requires 3:1 ratio for brick' (1), 'Complete setup first' (1).",
+        "Harness bug vs game bug: every rejection came from a probe, never a bot move, so there were no desyncs. The undercounted devCardsBought stat and the probes rejected for the wrong reason are harness bugs (see improvements). The SBP UI gap, off-turn wins, SBP card lock, deck composition and unlimited bank are game bugs or rule deviations, confirmed by repros that import shared/gameLogic.js directly.",
+        "Repro scripts written: /tmp/playtest-6p-extended-sbp-on/{common.mjs, repro-devdeck.mjs, repro-sbp-devcard.mjs, repro-sbp-offturn-win.mjs, repro-ui-sbp-stuck.mjs, repro-ports.mjs, sim.mjs, analyze.mjs}. sim.mjs reuses playtest/lib/brain.js against gameLogic.js in-process (60 games in about 18 s)."
+      ],
+      "statsNotes": "8 live games on ws://127.0.0.1:8787: 2 from the required --repeat 2 run (run-2026-11-30T05-54-51-a5gg) and 6 from an extra --repeat 6 run (run-2026-11-30T06-01-36-7i4a). Plus 120 in-process sim games (60 SBP on, 60 SBP off) using playtest/lib/brain.js against shared/gameLogic.js. Turns = endTurn count (the winning turn is not counted). Web search was unavailable, so the official-rule claims (5-6 deck 20/5/3/3/3, 24-card bank, win only on your own turn, SBP purchases playable next turn, harbor mix) come from rule knowledge; the harbor mix is the least certain."
+    },
+    {
+      "source": "play:6p-extended-sbp-off",
+      "learnings": [
+        "SBP never triggers with enableSpecialBuild=false. Across 2 live 6p games (164 endTurns) there were 0 real endSpecialBuild actions. The 2 endSpecialBuild probes were rejected with 'Not in special building phase'. In-process, 600 endTurns all went straight to turnPhase 'roll', and an off-turn buyDevCard was rejected with 'Cannot buy now'. The gate is gameLogic.js:2053 (isExtended && players>4 && enableSpecialBuild); canPlayerBuildNow (2119-2134) never opens an off-turn window.",
+        "Live run run-2026-11-30T05-54-45-1pxg: 2 of 2 games finished with 0 harness findings, 0 non-probe rejections, and all 26 probes rejected. Game 1: Fay (builder) won in 78 turns, 13.2 rounds, 3.8s; final VP Fay 10, Cal 6, Eve/Bea/Dee 4, Ada 3 (spread 7). Game 2: Cal (aggro) won in 86 turns, 14.5 rounds, 6.1s; Cal 10, Dee 9, Bea 8, Fay 4, Eve/Ada 2 (spread 8). Both games ended on an upgradeToCity.",
+        "Pacing barely changes with SBP. Controlled in-process A/B, same lineup and Brain code, N=150 per arm: rounds to win 15.0 with SBP off (median 14.8, range 7.0-25.2) vs 14.9 with SBP on (median 15.0, range 7.2-30.2); turns 89.1 vs 88.8. The SBP-on case lineup at N=60 gives the same picture: 14.6 vs 14.4 rounds.",
+        "The real cost of SBP is interaction count, not game length. Player prompts per game were 465 (off) vs 926 (on). SBP-on adds 443 pass prompts per game (exactly 5 per turn; the live SBP-on games had 430/86 and 350/70). Only 8.3% of SBP windows were used, about 40 builds per game, mostly roads and dev cards.",
+        "Without SBP, sevens hurt more. Discard events per 7 were 1.38 (off) vs 0.95 (on); cards lost per 7 were 6.66 vs 4.42 (+51%). Live game 1 rolled 17 sevens in 79 rolls (21.5%), giving 27 discard events and 115 discarded cards, and on turn 35 five players discarded at once.",
+        "Dev cards are bought less with SBP off: 16.4 per game vs 26.3 with SBP on (SBP gives extra buying windows). Live: 6 and 17 bought. Played: game 1 had 3 knights, 1 YoP, 1 monopoly; game 2 had 10 knights and 2 monopolies.",
+        "Trading: the live games had 23 and 26 proposals with 19 and 20 accepted (83% / 77%) and 52 / 59 declines. All 49 proposals were resolved by an accept or by the all-decline auto-clear, so cancelTrade was never sent. Bank trades were 17 and 47, almost all 4:1, with no 2:1 port use. The random bot never proposes trades.",
+        "Dice are fair. 600k engine rollDice calls give chi2 = 8.08 (df=10, 5% critical 18.31). The live 166-roll sample gives chi2 = 9.36, so the '6 at 19.9%' in summary.md is noise. Game 2 alone gave chi2 20.5 on 87 rolls, which is also small-sample noise.",
+        "Idle turns: 27% (game 1) and 18% (game 2) of SBP-off turns were roll-then-end with no action, against 36-39% in the SBP-on games, where players had already spent during SBP. With SBP off, a human waits 5 full opponent turns between their own.",
+        "Wins in the 150 simulated SBP-off games came from: placeSettlement 59, upgradeToCity 52, placeRoad 18, buyDevCard (VP card) 14, playDevCard 7. There were 0 off-turn wins and 0 invariant violations.",
+        "Harness vs game bugs: the bots made no illegal requests (0 expected-legal rejections). All 26 rejections were probes. Several probes hit a different guard than their label says (see improvements), so they are harness learnings, not game bugs."
+      ],
+      "statsNotes": "Live run: playtest/reports/run-2026-11-30T05-54-45-1pxg (2 games, 0 findings). For comparison I re-mined the parallel SBP-on run playtest/reports/run-2026-11-30T05-54-51-a5gg; its lineup differs, so the controlled comparison comes from the in-process sim. Repro and analysis scripts are in /tmp/playtest-6p-extended-sbp-off/: analyze.mjs (transcript mining), sim.mjs (in-process A/B, run as `node sim.mjs 150` or with a lineup argument), longest-road-fork.mjs, settlement-break.mjs, devdeck-and-ports.mjs, sbp-gate.mjs, dice.mjs, validate-trail.mjs (checks the independent trail calculation). The sim uses the same Brain and invariants as the harness but calls the engine directly, with no server or probes. When a main-phase action is rejected it ends the turn to avoid stalling; that never happened (0 rejections). Bot road placement is random, so the Longest Road error rates are an upper bound for human play. No server was started, stopped or deployed, and nothing was committed."
+    },
+    {
+      "source": "audit:rules",
+      "learnings": [
+        "Checked and matching official rules: 5/4/15 piece supply; settlement 1VP, city +1 net with the settlement returned to supply; distance rule; snake setup 1..N,N..1 with seat 0 rolling first; second-settlement resources (one per adjacent producing hex); discard floor(n/2) above 7 cards; robber must move to a different hex; steal draws one random card; nobody produces on a 7; Largest Army needs 3 knights and the holder keeps it on ties; Longest Road needs 5, holder keeps it on ties, set aside on a tie when the holder drops; one dev card per turn, any card playable before the roll; a card bought this turn cannot be played; VP cards are hidden and cannot be played; Special Building Phase is clockwise from the next player, allows building and buying, blocks trading and playing dev cards; only the active player trades; bank trades need 'main' and the exact 2/3/4 ratio; base deck 14/5/2/2/2; extended terrain and number tokens match the official extension; all harbor positions are valid coastal edges.",
+        "The broadcasts themselves do not leak hand contents: the bought dev card appears only in the buyer's ack (server.js:480-490); stealResult goes only to thief and victim (server.js:419-423); other players' resources and dev cards are masked to counts (gameLogic.js:2485-2492). The real leak is the bearer playerId in the shared view.",
+        "PartyServer with hibernate:true reloads this.game from storage in onStart after idle eviction. In local wrangler dev that happened within 90 s of idle, which is why a state change made inside a failed action disappeared (the stale trade offer came back).",
+        "The engine is easy to drive directly: createGame, addPlayer, startGame, then re-sort players by id and set phase/turnPhase (see /tmp/playtest-rules/helpers.mjs). Dice outcomes can be forced by structuredClone-ing the game and retrying rollDice.",
+        "The existing tests/test-longest-road-rigorous.js only asserts `>=` for forked and looped roads, so it cannot catch over-counting. Exact-value assertions on branched shapes are needed.",
+        "The web search tool was unavailable (AGENTCORE_GATEWAY_URL not set). Official-rule citations (bank 19/24, 5-6 deck 20/5/3/3/3, 5-6 harbors, win only on your own turn, playing cards bought in the Special Building Phase) come from knowledge of the 5th-edition base and 5-6 extension rulebooks, not a fetched source."
+      ],
+      "statsNotes": "I read all of shared/gameLogic.js (2538 lines), party/server.js and party/validate.js, plus the client's robber and trade code paths. I wrote 11 repro scripts plus a helpers module in /tmp/playtest-rules/. Nine import the engine directly (01-08 and 11). Two run against the local wrangler dev server at ws://127.0.0.1:8787 (09 and 10, outputs saved in 09.out and 10.out); they needed a few reruns because random starting hands sometimes left nothing to spend. I did not start or stop the server, change repo files, commit or push. Findings: 1 critical, 4 high, 5 medium, 4 low."
+    },
+    {
+      "source": "review:client-ux",
+      "learnings": [
+        "The bot harness cannot catch client-only dead ends. Bots send endSpecialBuild directly (playtest/lib/runner.js:322-327) and never test reconnect-after-drop, so prior runs reported no findings while SBP and phone-wake are broken in the real UI.",
+        "partysocket reconnects the same instance with the same _pk (index.js `get id() { return this._pk }`) and fires 'open' again. It also sends queued messages before firing 'open' (ws.js:389-394). Server-side connection.state does not survive a new WebSocket, so player identity has to be re-bound on every open, ideally before any queued action is processed.",
+        "server.js persists and broadcasts only when result.success is true. Any engine failure path that still mutates game state (respondToTrade's 'Offer no longer valid' clears tradeOffer) therefore causes a silent client/server desync.",
+        "Seat identity lives only in localStorage (App.jsx:20-35). Every path that clears the session (back arrow, settings Leave, reconnect error) permanently orphans the seat, because the server has no leave, kick, skip or reclaim message.",
+        "Local wrangler dev on ws://127.0.0.1:8787 accepts raw clients at /parties/main/<ROOM>?_pk=<uuid>. Repro scripts reusing playtest/lib/client.js and brain.js legalSettlementSpots get through setup in about a second per game.",
+        "npm run test:client passes 22/22 but covers only pure helpers (room code, hex math, game-ui). No test exercises App/Board flows or the store's event handling."
+      ],
+      "statsNotes": "Played every flow from client code and confirmed findings with 7 repro scripts in /tmp/cc-ux-playtest/, run against the local ws://127.0.0.1:8787 server only:\n- sbp-stuck.mjs: SBP dead end.\n- reconnect-dedupe.mjs and reconnect-lobby.mjs: real partysocket plus the App.jsx dedupe logic.\n- trade-stale-offer.mjs: stale-offer desync.\n- leave-ghost-seat.mjs: leave creates a ghost seat.\n- robber-no-steal.mjs: robber move with no victim accepted.\n- tap-targets.mjs and layout-fold.mjs: geometry and layout estimates; no server.\nShared helper: /tmp/cc-ux-playtest/helpers.mjs. npm run test:client: 22 passed, 0 failed. No server restarts, builds, commits or repo edits.\nMessage coverage: every client.call has a catch with an error toast, and every payload matches party/validate.js. Of the ~28 server message types, only spectatorJoined has no handler in gameStore, though most others are silently dropped.\nFindings: 3 critical, 2 high, 9 medium, 5 low."
+    }
+  ],
+  "improvements": {
+    "play:2p-standard-duel": [
+      {
+        "title": "Recalculate Longest Road on every settlement placement",
+        "rationale": "Call updateLongestRoad(game) inside placeSettlement after the vertex is set (gameLogic.js:1340), before checkWinner. In server.js:434-445, record game.longestRoadPlayer beforehand and call maybeBroadcastAchievement('longestRoad', prior, next), as placeRoad does. Add a test that uses the real GL.placeSettlement rather than the test helper at tests/test-longest-road-rigorous.js:65-69. Also consider having checkWinner only award the win to the current player (and the SBP builder), matching the official 'win only on your own turn' rule."
+      },
+      {
+        "title": "Make failed trade accepts consistent between server and clients",
+        "rationale": "Either stop clearing the offer on the failure path in respondToTrade (gameLogic.js:1953), or return something like { success:false, offerCleared:true } and have server.js:548-562 save and broadcast when that flag is set. The cleaner fix is in the engine: clear the proposer's open offer whenever they spend resources (bankTrade, build, buyDevCard), or block spending the offered cards while the offer is open."
+      },
+      {
+        "title": "Enforce the red-number rule when generating boards",
+        "rationale": "In createGame and shuffleBoard (gameLogic.js:797-814, 986-1002), redo the number shuffle until no 6/8 tiles touch (only about 13% of shuffles pass, so about 7.5 tries on average, which is cheap), or place tokens with the official spiral. This removes the 14-15 pip corners that appear on 47.6% of current boards."
+      },
+      {
+        "title": "Add optional 2-player rules in the lobby",
+        "rationale": "Sims show 2p winners need about 38 own turns vs 22 in 4p, trades are accepted 20% of the time vs 52%, and each player loses 8 cards a game to theft vs 5. Candidate options: a friendly robber (no robbing players with 2 VP or less); a second production roll per turn, or a published-style 2p variant with neutral pieces; a lower VP target (for example 8) for 2p. Expose them as createGame options, the same way enableSpecialBuild is exposed."
+      },
+      {
+        "title": "Tighten trade and robber checks on the server to match the client and the rules",
+        "rationale": "proposeTrade should require both sides to be non-empty and use different resources (gameLogic.js:1903), matching Board.jsx:942-947. moveRobber should reject a move with no steal target when getPlayersOnHex returns a victim who has cards, or pick one at random (gameLogic.js:1213-1223)."
+      },
+      {
+        "title": "Add a 19-per-resource bank",
+        "rationale": "Track bank stock and apply the official shortage rule in distributeResources, bankTrade and yearOfPlentyPick. It never binds in 2p, but in 4p sims more than 19 of one resource were in hands in 30% of games."
+      },
+      {
+        "title": "Fix the builder bot's settlement-spot check and road choice",
+        "rationale": "brain.js:274: decide whether a settlement spot exists with resources ignored (for example, evaluate on a copy of the view with a full hand, as in /tmp/playtest-2p-standard-duel/brain-patched.mjs). Route roads toward the best reachable spot instead of this.pick (brain.js:277). Consider ports during setup (all 75 of Ada's bank trades were 4:1), and choose monopoly by what the opponent likely holds. These changes make game-length numbers reflect the game, not the bot."
+      },
+      {
+        "title": "Make the 2p case competitive and cover both sides of a trade",
+        "rationale": "2p-standard-duel only pits builder against random. Ada wins 4 of 4 by about 6 VP, Bob never proposes a trade, and Ada's respondToTrade path is never used. Add 2p builder-vs-builder and trader-vs-aggro cases, give the random bot a proposeTrade action, and add a 'blocker' bot that settles on opponent road vertices so road-cutting gets exercised."
+      },
+      {
+        "title": "Check Longest Road independently in the harness invariants",
+        "rationale": "In invariants.js, run GL.updateLongestRoad on structuredClone(view) after every mutation and compare longestRoadPlayer, each player's roadLength and VP with the live view. This would have flagged finding 1 right away. Also add a card-count ledger: the sum of public hand sizes should change by exactly the known deltas from production, costs, bank trades and discards."
+      },
+      {
+        "title": "Let the proposer act while their offer is open, and check for missing broadcasts",
+        "rationale": "In runner.js, occasionally have the proposer build or bank-trade before the opponent answers, then compare the server's ack outcome with the next gameState. The existing 'trade-stuck' check (runner.js:376-378) would then catch finding 2."
+      },
+      {
+        "title": "Check that each probe is rejected by the check it targets",
+        "rationale": "Map each probe label to its expected error string and send host-only probes (shuffleBoard, startGame) from the host. Fire 'settle occupied vertex' only in the main phase. Today 22% of probes are rejected by an unrelated check, so the phase-check and occupancy guards are under-tested."
+      },
+      {
+        "title": "Record ack results in transcripts",
+        "rationale": "Add the useful result fields to each transcript row in runner.js:138-145: roll.total, the drawn dev card, stolenInfo, resourceGains and whether the response traded. Without them, robber and dice analysis per transcript means reconstructing state indirectly, as this report had to."
+      }
+    ],
+    "play:3p-standard-mixed": [
+      {
+        "title": "Fix the road-length DFS and make the tests exact",
+        "rationale": "calculateRoadLength should carry the vertex it arrived at and only continue from the far end of each edge, stopping at opponent buildings. Change tests/test-longest-road-rigorous.js:311/334 from >= to exact values, and add star (2) and line-plus-spur (4) cases. In 2 of 3 games the current code handed out Longest Road too early."
+      },
+      {
+        "title": "Recount Longest Road when a settlement is built, and only let the active player win",
+        "rationale": "Call updateLongestRoad from placeSettlement in the playing phase and send achievementChanged from the server.js placeSettlement handler. checkWinner should only check game.players[game.currentPlayerIndex]; anyone else who reaches 10 wins at the start of their own turn."
+      },
+      {
+        "title": "Make failed trade calls side-effect free, or broadcast them",
+        "rationale": "In respondToTrade, either return the error without clearing tradeOffer, or have the server save and broadcast whenever tradeOffer changed even if the call failed. Simpler still: cancel the open offer automatically (and broadcast) when the proposer bank-trades, builds or buys a dev card, or block those actions while their own offer is open. Also give IncomingTradeModal a way to close when the server answers 'No trade offer'."
+      },
+      {
+        "title": "Let the proposer choose a partner",
+        "rationale": "Treat accept as 'willing': store it in responses and have the proposer confirm with one player (a new confirmTrade action). That matches the official rules, stops tap races in 3-4 player games, and allows counter-offers later."
+      },
+      {
+        "title": "Enforce the remaining official trading, robber and bank rules on the server",
+        "rationale": "Reject one-sided offers and like-for-like trades in proposeTrade (the UI already blocks gifts). Require stealFromPlayerId when an adjacent opponent has cards, and drop the 'Steal nothing' button in that case. Track a 19-per-resource bank and apply it to bankTrade, Year of Plenty and the production shortage rule."
+      },
+      {
+        "title": "Separate reconnect credentials from public player ids",
+        "rationale": "Give each player a secret reconnect token at create/join, store it in localStorage, and check it in reconnect(). Alternatively stop sending other players' ids in getPlayerView. Until then any spectator can take a seat and read hidden hands."
+      },
+      {
+        "title": "Harness: add an independent Longest Road check to invariants.js",
+        "rationale": "Compute the true longest trail from view.edges/vertices (as in /tmp/playtest-3p-standard-mixed/replay_longest_road.mjs) after every road or settlement, and flag any mismatch with players[i].roadLength or longestRoadPlayer. That would have flagged the fork bug in all 3 games of this run."
+      },
+      {
+        "title": "Harness: catch silent state changes on rejected actions",
+        "rationale": "After a rejected mutation, resync the actor (reconnect with its own id returns a fresh view) and diff it against the last broadcast view. Any difference is a missing-broadcast desync. Also add a scripted trade scenario (propose, then spend the offered cards, then accept) and probes for gifts, like-for-like trades, robber with no steal, a 4:1 trade while holding a 2:1 port, shuffleBoard sent by the host, and reconnect with another player's id (must be rejected)."
+      },
+      {
+        "title": "Harness: make trading and ports realistic",
+        "rationale": "Ask responders in seat order starting after the proposer, or in random order, and log every acceptor. Make the trader value port spots in setup and use its port ratio in offers. Try 2-for-1 and 1-for-2 offers. Refuse trades with a proposer at 8 VP or more. Then a 3-player run actually tests port use and the trade-flow edge cases."
+      },
+      {
+        "title": "Harness: make the random bot competitive or add a third real bot, and log more per turn",
+        "rationale": "Cal built no settlement after setup in any of 3 games, so the 3-player balance data is really 2-player. Give random a build bias, or run 3p with builder/trader/aggro. Also log dice totals, resource gains, VP breakdown (buildings, LR, LA, VP cards) and LR/LA holders per turn in transcripts and games.jsonl, so this analysis does not need offline reconstruction."
+      }
+    ],
+    "play:4p-standard-all-styles": [
+      {
+        "title": "Rewrite calculateRoadLength as a trail search that continues from the arrival vertex",
+        "rationale": "Track the vertex you arrived through and expand only from the far end of each edge; start every road edge in both directions. A drop-in version is in /tmp/playtest-4p-standard-all-styles/gameLogic.patched.mjs. It matched the independent oracle on all 24,000 snapshots, including opponent cuts. It fixes the result in about 14-17% of sim games and in 2 of the 3 real server games."
+      },
+      {
+        "title": "Recalculate Longest Road in placeSettlement and broadcast the change",
+        "rationale": "Call updateLongestRoad(game) in placeSettlement when not in setup (gameLogic.js:1344-1352). In party/server.js:434-445, capture game.longestRoadPlayer before the call and call maybeBroadcastAchievement('longestRoad', ...), as the placeRoad handler already does (:451-456), so clients get the toast when a cut costs someone the award."
+      },
+      {
+        "title": "Replace the >= longest-road assertions with exact values and add branch and cut cases",
+        "rationale": "tests/test-longest-road-rigorous.js 2.2 should expect 4, and 2.4/2.5 should assert exact lengths. Add a 3-road star (expect 2), a 2+2+1 Y (expect 4) and a mid-road opponent settlement cut that goes through GL.placeSettlement. Without these, the fix will look like a regression."
+      },
+      {
+        "title": "Add independent oracles to playtest/lib/invariants.js",
+        "rationale": "Every view has the full public board, so the checker can run the trail oracle (/tmp/playtest-4p-standard-all-styles/oracle.mjs) and flag roadLength != true length. It can also flag a holder that isn't the unique true maximum, using the same tie rules. After game end, when hands are revealed, it can check each resource total is at most 19. Today the checker reads the engine's own roadLength, so it can't find either Longest Road bug."
+      },
+      {
+        "title": "Model a finite bank",
+        "rationale": "Track supply as 19 minus the cards in hands. In distributeResources, if a resource can't pay everyone owed it, pay nobody unless only one player is owed. Year of Plenty and bankTrade should reject when the supply is 0. The sim saw over 19 in hands in 50/300 games, up to 35."
+      },
+      {
+        "title": "Reshuffle number tokens until no 6/8 touch",
+        "rationale": "86% of current boards have adjacent red numbers. A simple retry loop in createGame/shuffleBoard (the same neighbour check as red-adjacency.mjs) follows official variable setup and evens out the setup-snake advantage."
+      },
+      {
+        "title": "Make the robber steal mandatory and reject one-sided trades",
+        "rationale": "In moveRobber, if getPlayersOnHex(hex, current) contains a player with cards, require stealFromPlayerId. In proposeTrade, require sumResources(offer) > 0 and sumResources(request) > 0. Both are cheap and match the official rules a friend group will expect."
+      },
+      {
+        "title": "Richer transcripts for post-hoc analysis",
+        "rationale": "runner.js:138-145 records only type, payload and ok. Add rollDice result.roll, resource gains, achievementChanged events, and a per-endTurn snapshot (VP, roadLength, knightsPlayed, longestRoadPlayer, largestArmyPlayer). Also record the board (hexes/numbers) so a game can be replayed. Server RNG means the bot seeds don't make runs reproducible, despite the brain.js:15 comment. For this report the road geometry had to be rebuilt from placements by hand."
+      },
+      {
+        "title": "Fix the probe targeting",
+        "rationale": "Gate 'settle occupied vertex' on view.turnPhase === 'main' (runner.js:206-212). Fire 'restart started game' and 'late shuffleBoard' from the host bot (runner.js:186-187), so they hit 'Game already started' and 'Can only shuffle before game starts' instead of the host-only check."
+      },
+      {
+        "title": "Make the bots play more like humans so balance numbers mean something",
+        "rationale": "Trade responses (brain.js:385-398) should refuse to feed the VP leader and stop accepting unneeded 1:1 trades 30% of the time; that free conversion lets trader win 46% of games. Builder's nextGoal (brain.js:80-86) should weigh settlement expansion against cities. Add port-aware setup for trader. Add a 'road-cutter' behaviour that settles on opponent road midpoints to exercise the settlement-cut path. The runner should ask responders in seat order after the proposer, not join order (runner.js:354, which always gives Ada first refusal)."
+      },
+      {
+        "title": "Report rounds, per-strategy win rate and chi-square in summary.md",
+        "rationale": "'turns' counts endTurns, which hides pacing across player counts. Adding rounds (turns/players), wins and average VP per strategy, Longest Road / Largest Army holder changes, and a dice chi-square would surface balance problems without manual digging."
+      },
+      {
+        "title": "Keep a headless in-process simulator next to the server harness",
+        "rationale": "/tmp/playtest-4p-standard-all-styles/sim.mjs runs the same brains and engine with the runner's decision loop: 300 games in about 30 s, against about 2.5 s per server game. Use it for large-N balance and rule-oracle sweeps, and keep the WebSocket harness for protocol, desync and privacy checks."
+      }
+    ],
+    "play:4p-standard-chaos": [
+      {
+        "title": "Fix the failed-accept trade desync",
+        "rationale": "In respondToTrade, return the failure without setting tradeOffer = null, or return {success:false, stateChanged:true} and have the server persist and broadcast on that flag. More generally, make server.js persist and broadcast whenever the game object changed, not just on success. This removes the stale offer modal and the risk of the offer coming back after a Durable Object eviction."
+      },
+      {
+        "title": "Recompute Longest Road after every settlement, and only award the win on the current player's turn",
+        "rationale": "Call updateLongestRoad(game) in placeSettlement before checkWinner. Change checkWinner to check only game.players[game.currentPlayerIndex], or the current special-build player, so a player who reaches 10 off-turn wins on their own turn as the official rules say. repro-rules.mjs sections A, A2 and C can become unit tests."
+      },
+      {
+        "title": "Block roads that pass through an opponent's building",
+        "rationale": "In both connectivity branches of canPlaceRoad, only count an end vertex if the player owns the building there, or if no opponent building is there and the player has an adjacent road. hasOpponentBuildingAtVertex already exists. This happened 4 times in 3 chaos games and 9 more times in other runs."
+      },
+      {
+        "title": "Add a bank supply, or document the house rule",
+        "rationale": "Track 19 of each resource. Pay production only when the bank can cover every player owed that resource, and cap Year of Plenty and bank trades at what the bank holds. In 76 of 200 simulated games one resource went over 19 in players' hands, peaking at 49. If unlimited cards is a deliberate house rule, show it in the Lobby settings."
+      },
+      {
+        "title": "Harden message dispatch against prototype keys",
+        "rationale": "Use Object.hasOwn(HANDLERS, type) (and the same in validate()), or build both tables with Object.create(null) or a Map. Also move validate() inside onMessage's try so every ackId gets an ack, even on unexpected errors."
+      },
+      {
+        "title": "Enforce on the server what the client already enforces",
+        "rationale": "Require at least one card on each side of a player trade (Board.jsx:942-947 already does this client-side). Require stealFromPlayerId whenever getPlayersOnHex(hex, current) contains a player with cards. Then a modified client cannot skip steals or gift cards."
+      },
+      {
+        "title": "Harness: give the random strategy trades and other trade-adjacent chaos",
+        "rationale": "Add proposeTrade, and occasionally spending the offered cards before responses come in, to randomMainAction (brain.js:317-361). Today tradesProposed is 0 in every chaos game, so the trade code path and the desync bug above are never exercised. With this change the existing trade-stuck and stall checks would have caught the bug."
+      },
+      {
+        "title": "Harness: fix probe labels and add the missing probes",
+        "rationale": "Send 'restart' and 'shuffle' probes from the host so they test the phase check. Gate 'settle occupied' to turnPhase==='main'. Fire a 'non-discarder discards' probe during the discard phase. Add probes for out-of-turn build, buy, trade and dev cards, wrong discard counts, unaffordable discards, steal targets not on the hex, malformed payloads, prototype-name types and concurrent duplicate endTurn/rollDice. /tmp/playtest-4p-standard-chaos/live-probes.mjs is a ready template. Also seed the probe RNG (runner.js:275 uses Math.random) so runs can be reproduced."
+      },
+      {
+        "title": "Harness: add independent rule oracles to the invariants",
+        "rationale": "Bots choose moves with the engine's own canPlace* (brain.js:54-68), so legality bugs in the engine are invisible by design. Add these checks to invariants.js: (a) after every mutation, clone the state, run updateLongestRoad, and compare holder and roadLength with the view; (b) check road connectivity independently, without passing through opponent buildings; (c) check that each resource's total in hands is at most 19, when a bank exists; (d) at game end, check that the winner is the current player. Checks (a) and (b) would have flagged two of the high findings automatically, and (d) the off-turn-win finding."
+      },
+      {
+        "title": "Harness: report probe rejections separately",
+        "rationale": "stats.rejections excludes probes (runner.js:219-220), so the summary shows 'rejections=0' even though 546 rejections happened. Add an error-string histogram per probe label to summary.md, and flag a probe that fails for an unexpected reason (e.g. 'Cannot build now' for an 'occupied vertex' probe) as a probe-coverage gap."
+      },
+      {
+        "title": "Harness: make the chaos config realistic",
+        "rationale": "Drop enableSpecialBuild:true from standard-board cases, since the real client can't produce it and the engine ignores it. Bias the random brain toward building over circular bank trades and early endTurn, so games come closer to human length (median 284 turns now). Then per-game stats like dev-deck exhaustion and discard sizes would mean something for real play."
+      }
+    ],
+    "play:4p-standard-competitive": [
+      {
+        "title": "Fix the road blocking rule in canPlaceRoad",
+        "rationale": "In both connectivity branches (gameLogic.js:1461-1468 and 1471-1491), skip an end vertex that has an opponent's building (hasOpponentBuildingAtVertex already exists at 2260) before looking for an adjacent own road. Add a unit test that goes through placeRoad, not a direct state write. This stops the 4 illegal roads seen live and the 45%-of-games rate in the sim."
+      },
+      {
+        "title": "Re-score Longest Road after every settlement and make wins turn-aware, in one change",
+        "rationale": "Call updateLongestRoad from placeSettlement (gameLogic.js:1340-1352) and have the server's placeSettlement handler (server.js:434-445) send achievementChanged, as placeRoad does. In the same change, limit checkWinner (2432) to the current player, or the special-build player in 5-6p. Anyone else who reaches 10 should win as soon as they act on their own turn (for example, check at rollDice or before any action by the current player). Fixing only the first part makes off-turn wins more common."
+      },
+      {
+        "title": "Separate session secret from public player id",
+        "rationale": "Generate a secret token at createGame/joinGame, return it only in that player's ack, and require it for reconnect (server.js:313). Keep the public id in broadcasts, or remove ids from getPlayerView/getPlayersOnHex entirely. This closes the seat-hijack and hand-peeking hole that the repro showed against the local server."
+      },
+      {
+        "title": "Track a 19-per-resource bank",
+        "rationale": "Add game.bank, initialised to 19 of each. Decrement and refund it in distributeResources, bankTrade, yearOfPlentyPick, building costs and discards, and apply the official shortage rule (if more than one player is owed a resource the bank can't cover, nobody gets it). One in three simulated 4-builder games went past the limit, peaking at 33 of one resource."
+      },
+      {
+        "title": "Give the harness an independent rules oracle and stronger invariants",
+        "rationale": "Bots and the server share gameLogic.js (brain.js:65 uses GL.canPlaceRoad), so an engine bug can never show up as a desync. Add oracle checks like replay_transcripts.mjs's officiallyConnected for road connectivity and the distance rule. In invariants.js, run GL.updateLongestRoad on a structuredClone of the view (the board is public) and compare longestRoadPlayer and VP; that would have caught the stale Longest Road bug, which the stored-roadLength check at invariants.js:154 cannot. Also assert winner == current player at finish."
+      },
+      {
+        "title": "Fix probe routing so each probe hits its intended guard",
+        "rationale": "Send 'late shuffleBoard' and 'restart started game' from the host. Fire 'settle occupied vertex' only when turnPhase==='main'. Check the expected error substring instead of accepting any rejection. In this run, 11 of 16 such probes were stopped by an earlier guard."
+      },
+      {
+        "title": "Make builder bots aim their roads",
+        "rationale": "brain.js:277 and :376 pick a random legal road. Use a BFS toward the best-scoring open corner within 2-3 edges instead. That would raise post-setup settlements from about 1 per player toward human levels and exercise settlement cuts, Longest Road transfers and real crowding, which this case is supposed to test."
+      },
+      {
+        "title": "Add scripted scenario cases next to random play",
+        "rationale": "Rare but important positions (a settlement cutting Longest Road, a Longest Road transfer to a third player at 8 VP, a road through a blocked corner, an empty bank) almost never come up in random bot games: 7 stale Longest Road events in 800. A small scenario runner that loads a crafted state and plays it over the WebSocket would cover them every run. The repros in repro_rules.mjs are ready-made seeds."
+      },
+      {
+        "title": "Enrich transcripts and the summary",
+        "rationale": "Log rollDice result.roll.total, resources gained, steal results, and a per-turn public VP and achievement snapshot in the transcript (runner.js:138-145 drops result). Count the winning turn in stats.turns, and add a chi-square value and per-game VP margins to summary.md, so findings about VP races and dice don't need an offline re-simulation."
+      }
+    ],
+    "play:5p-extended-sbp-on": [
+      {
+        "title": "Add SBP controls to Board.jsx before advertising the toggle, or hide the toggle until then",
+        "rationale": "Compute isMySBPSlot = game.specialBuildingPhase && game.specialBuildIndex === myIndex. Allow board taps and Buy Dev Card when isMyTurn || isMySBPSlot. Add a 'Done building' button that calls endSpecialBuild. Show the ender a status like 'Others are special-building (X)' instead of 'Your move'. Until that ships, disable the CreateExpeditionForm toggle and change the server default (validate.js:137) to false, because today any 5-6 player SBP room freezes after the first turn."
+      },
+      {
+        "title": "Auto-pass SBP slots and add a skip for idle players",
+        "rationale": "83% of SBP slots are forced passes and endSpecialBuild is about 40% of all messages. Options: (1) the server auto-ends a slot when the player cannot afford any road, settlement, city or dev card (this leaks a little about their hand, so it could be opt-in); (2) a per-player 'auto-pass SBP' setting; (3) a slot timeout, or a host 'skip' handler that also covers disconnected players. Any of these removes the one-idle-phone-blocks-every-turn problem."
+      },
+      {
+        "title": "Only let the active player win, and only on their own turn",
+        "rationale": "In checkWinner (gameLogic.js:2432), only award the win to players[currentPlayerIndex] while not in specialBuild. Re-check at the start of each player's turn (rollDice or pre-roll knight) and when SBP ends, so a player who reached 10 VP off-turn wins when their turn begins. This matches the official 5-6 extension rule and removes the seat-index tie-break. It would change the outcome in roughly 33-45% of simulated SBP games."
+      },
+      {
+        "title": "Track dev-card purchase by turn, not by bucket",
+        "rationale": "Store purchasedOnTurn with each card (or a global turn counter), and allow play when purchasedOnTurn < the current turn number. Alternatively, move every player's newDevCards into developmentCards when any endTurn or SBP ends. Either way, cards bought in SBP become playable on the buyer's next turn, as the comment at gameLogic.js:1626 already promises."
+      },
+      {
+        "title": "Fix the extended deck and harbor mix",
+        "rationale": "Change gameLogic.js:793 to add 6 knights + 1 road building + 1 year of plenty + 1 monopoly explicitly instead of DEV_CARD_DISTRIBUTION.slice(0,9). In PORT_POSITIONS_EXTENDED (gameLogic.js:252-268), change one GENERIC to WOOL to match the official 5 generic + 6 specific. Add a unit test that counts both."
+      },
+      {
+        "title": "Keep 6s and 8s apart when generating boards",
+        "rationale": "96.5% of extended boards currently have adjacent red numbers. Re-shuffle or swap tokens until no 6/8 hex neighbors another 6/8 hex, in both createGame and shuffleBoard."
+      },
+      {
+        "title": "Harness: add SBP-specific probes and check the error reason",
+        "rationale": "Add probes for: bankTrade/proposeTrade/playDevCard from the SBP slot player, a build by the ender during SBP, endSpecialBuild from a seat outside its slot, rollDice by the next player during SBP, and endTurn during SBP. Give each probe its expected error substring (e.g. 'Game already started', 'Location occupied') and send it from the actor that reaches that check (the host for startGame, the slot builder for occupancy), so a rejection by an earlier gate counts as 'probe not exercised' rather than a pass."
+      },
+      {
+        "title": "Harness: add win-timing and dev-card-timing invariants, and count SBP stats",
+        "rationale": "At game end, assert the winner is players[currentPlayerIndex] and the game is not in specialBuild. Track the turn on which each bot bought each card and flag a 'You do not have this card' rejection for a card bought on an earlier turn. Count SBP buys and builds in stats (runner.js:326 currently drops them, so devCardsBought shows 10 instead of 23/34), and report SBP slot utilization and endSpecialBuild share in summary.md."
+      },
+      {
+        "title": "Harness: check the PWA can actually send what the bots send",
+        "rationale": "The bots send endSpecialBuild, which the PWA cannot send, so the harness passes while real users would deadlock. Add a static check, run with the harness, that lists the message types bots send in normal (non-probe) flow and fails if any is missing from client/src call(...) sites. Today that list is endSpecialBuild."
+      },
+      {
+        "title": "Harness: make SBP settlements happen",
+        "rationale": "Bots placed 0 settlements in SBP across both server games, so that path was never tested over the wire. Let the SBP brain build roads toward a legal spot, or seed a scenario, so SBP settlement placement and the longest-road changes it causes go through the server path."
+      }
+    ],
+    "play:6p-extended-sbp-on": [
+      {
+        "title": "Build the SBP UI, or hide the SBP toggle until it exists",
+        "rationale": "Without it, any 5-6 player game with SBP on is stuck at turn 1. In Board.jsx, work out isMySpecialBuild = game.specialBuildingPhase && players[game.specialBuildIndex]?.id === playerId. While it is true, allow vertex and edge taps and the dev-card Buy button for that seat, show a 'Done building' button that calls endSpecialBuild, and show '<name> is special-building' to everyone else. Fix the 'Your move' status for the player whose turn just ended (Board.jsx:555). Until then, disable the toggle in CreateExpeditionForm.jsx:45-53 and change the server default to false (validate.js:137, server.js:250). Then fill in verification row X3 on a real device."
+      },
+      {
+        "title": "Only let the current player win",
+        "rationale": "In checkWinner (gameLogic.js:2432), only finish the game for game.players[game.currentPlayerIndex]. Then re-check the new current player when a turn starts, i.e. in the phase-ending branches of endTurn and endSpecialBuild. This removes the 28/60 simulated SBP-phase wins and the Longest Road handoff case at 2329-2343. Add a test: a seat at 9 VP builds a city during SBP, and the game must stay in 'playing'."
+      },
+      {
+        "title": "Make SBP-bought dev cards playable on the buyer's next turn",
+        "rationale": "When the SBP ends (the specialBuildingPhaseEnded branch at gameLogic.js:2096-2104), move every player's newDevCards into developmentCards, or tag each card with the turn it was bought and compare. Also change the error at 1702-1704 to 'Bought this turn — playable next turn' when the card is in newDevCards."
+      },
+      {
+        "title": "Use an explicit extended dev-card list",
+        "rationale": "Replace DEV_CARD_DISTRIBUTION.slice(0, 9) (gameLogic.js:793) with an explicit list: 20 knight, 5 VP, 3 roadBuilding, 3 yearOfPlenty, 3 monopoly. Add a test next to tests/test-full-game.js:149 that checks the extended counts."
+      },
+      {
+        "title": "Auto-skip SBP seats that cannot do anything (opt-in)",
+        "rationale": "44.3% of all actions are SBP passes, and about 92% of SBP slots do nothing. The server could skip seats that cannot afford a road, settlement, city or dev card, or that have no legal place to build. Alternatives are a 'pass SBP automatically' preference or a short timeout. This would remove about 4-5 network round trips and storage writes per turn and many human taps. It reveals a little about hands, so make it optional."
+      },
+      {
+        "title": "Add a finite bank (19 per resource base, 24 extended) with the shortage rule",
+        "rationale": "Production, Year of Plenty and bank trades currently pay out without limit (gameLogic.js:1088-1124, 1754-1780, 1835-1879). In 17/60 simulated games the table held more than 24 of one resource."
+      },
+      {
+        "title": "Check the extended harbor mix against the rulebook",
+        "rationale": "PORT_POSITIONS_EXTENDED has 6 generic and 1 wool harbor. I believe the official mix is 5 generic and 2 wool; if so, change one GENERIC entry (gameLogic.js:252-268) to WOOL."
+      },
+      {
+        "title": "Harness: catch off-turn wins and UI dead ends",
+        "rationale": "Add an invariant in invariants.js or runner.js post-game: at phase==='finished', the winner must be players[currentPlayerIndex] and turnPhase must not be 'specialBuild'. This would have flagged PT4917. Also add a UI-affordance check: export Board's button and tap predicates as pure functions and assert that, for every non-terminal (phase, turnPhase, specialBuildingPhase) state, at least one seat has a control the engine will accept. That would have caught the missing SBP UI."
+      },
+      {
+        "title": "Harness: count SBP activity in the stats",
+        "rationale": "runner.js:396 counts devCardsBought only in the main phase, and the SBP branch (runner.js:322-331) updates no stats. Over 8 games the stats reported 78 dev buys when there were 211. Add sbpActions by type, sbpPasses and devCardsBoughtSBP, plus winnerSeatWasCurrent and finishedInPhase fields in games.jsonl."
+      },
+      {
+        "title": "Harness: make probes test the guard they are named after",
+        "rationale": "'late shuffleBoard' and 'restart started game' are sent by the current player (runner.js:186-187), so 32/37 and 26/30 were rejected by the host check (server.js:338,352) and never reached the phase guard. 'settle occupied vertex' fires in any turnPhase, so 25/30 were rejected with 'Cannot build now' and only 5 reached 'Location occupied'. Send host-only probes from the host, send the occupied-vertex probe only in main or SBP from the acting seat, and assert the expected error text, not just ok:false."
+      },
+      {
+        "title": "Harness: SBP-specific probes and a seeded SBP-win scenario",
+        "rationale": "Add probes for bankTrade, proposeTrade and playDevCard sent by the SBP builder during SBP (these should be rejected, and the engine does reject them via gameLogic.js:1844-1849, 1891-1896, 1689), and for building by a seat that is not the SBP builder. Add a deterministic scenario that puts a seat at 9 VP before an SBP. Also end transcript files with a newline (run.mjs:148 joins with '\\n' and no trailing newline), because `cat transcripts/*.jsonl` currently merges the last and first records."
+      },
+      {
+        "title": "Cover 6-player game length in docs or design",
+        "rationale": "Games averaged 85-90 turns (about 14-15 rounds). For a friend-group PWA, consider an optional lower VP target (e.g. 8-9), and surface SBP progress (whose slot it is, a countdown) so a 2-hour session does not stall waiting on whoever is in the bathroom."
+      }
+    ],
+    "play:6p-extended-sbp-off": [
+      {
+        "title": "Ship SBP UI or hide the toggle",
+        "rationale": "Add a 'Done building' button that sends endSpecialBuild for the seat at specialBuildIndex. Let that seat build (Board.jsx:350-351 gates on isMyTurn), and show a 'X is special-building' status. To cut the 443 pass prompts per game, auto-skip SBP seats that can't afford anything (92% of windows were passes) or add a short timeout. Until then, disable the toggle in CreateExpeditionForm.jsx:46-53 and keep 6p games SBP-off, which plays at the same pace anyway."
+      },
+      {
+        "title": "Fix the Longest Road DFS to follow trails, not forks",
+        "rationale": "In calculateRoadLength (gameLogic.js:2223-2250), pass the arrival vertex into dfs and continue only from the edge's other end. Start each edge in both directions. Change tests/test-longest-road-rigorous.js:311 and :334 from `>=` to exact values, and add the Y (expect 2) and 4-chain+spur (expect 4) cases from /tmp/playtest-6p-extended-sbp-off/longest-road-fork.mjs."
+      },
+      {
+        "title": "Recompute Longest Road after settlements and restrict wins to the active player",
+        "rationale": "Call updateLongestRoad from placeSettlement during play, and have the server's placeSettlement handler emit maybeBroadcastAchievement like placeRoad does (server.js:451-456). Make checkWinner only end the game for the player whose turn it is. Re-check other players at the start of their own turn, which also covers wins during SBP."
+      },
+      {
+        "title": "Correct the 5-6 component set",
+        "rationale": "Build the extended deck as 20 knights, 5 VP, 3 Road Building, 3 Year of Plenty and 3 Monopoly, not DEV_CARD_DISTRIBUTION.slice(0,9). Change one GENERIC port in PORT_POSITIONS_EXTENDED to WOOL. Add a resource bank (19 per type standard, 24 extended) with the official shortage rule, which also stops 40+ card hands."
+      },
+      {
+        "title": "Let the proposer choose among acceptors",
+        "rationale": "Store accept responses in tradeOffer.responses and add a confirmTrade(partnerId) step instead of running the trade on the first accept. At a 6-player table this removes the race to tap first."
+      },
+      {
+        "title": "Align enableSpecialBuild defaults to false",
+        "rationale": "Change validate.js:137, server.js:250, gameLogic.js:783 and runner.js:39 to false so a client that omits the flag can't create a game the PWA can't finish."
+      },
+      {
+        "title": "Harness: check every required action has a client affordance",
+        "rationale": "The bots call endSpecialBuild directly (runner.js:322-331), so the harness reported SBP-on as healthy while the real client freezes. Statically extract the message types the client sends (c.call('...') in client/src). Flag any state where the only legal progress is a message type the client never sends."
+      },
+      {
+        "title": "Harness: check Longest Road against an independent trail calculation",
+        "rationale": "invariants.js:154 only checks the holder has roadLength >= 5. Port trueLongest/lrAudit from /tmp/playtest-6p-extended-sbp-off/sim.mjs into invariants and compare it with p.roadLength and longestRoadPlayer after every placeRoad and placeSettlement. That check would have flagged the fork bug in every game."
+      },
+      {
+        "title": "Harness: fix stats and probe targeting",
+        "rationale": "devCardsBought ignores buys during SBP: the SBP-on run reported 7 and 9, but transcripts show 16 and 31 successful buyDevCard calls. Count them at runner.js:322-331. Report rounds (rolls ÷ players) alongside turns. Send 'late shuffleBoard' and 'restart started game' probes from the host: in this run 3 of 3 shuffle probes stopped at 'Only host can shuffle the board', and 1 of 2 restart probes stopped at 'Only host can start the game'. Fire 'settle occupied vertex' only in main phase: 3 of 7 returned 'Cannot build now'."
+      },
+      {
+        "title": "Harness: make trading coverage less biased",
+        "rationale": "runner.js:354 asks responders in config order (Ada first in 40 of 49 proposals). Shuffle the order or use seat order from the proposer. Give the random brain a proposeTrade action. Sometimes cancel before all responses so cancelTrade gets exercised; it was never sent, because the all-decline path clears the offer (gameLogic.js:1981-1987)."
+      },
+      {
+        "title": "Add an in-process simulation mode for large-N balance work",
+        "rationale": "/tmp/playtest-6p-extended-sbp-off/sim.mjs reuses Brain and checkInvariants against gameLogic.js directly. It runs about 0.3s per 6p game, against 4-6s over WebSocket. That makes 150-game A/B comparisons (SBP on/off, dev deck, bank limits) take about a minute, while the WebSocket runner stays focused on protocol and desync checks."
+      }
+    ],
+    "audit:rules": [
+      {
+        "title": "Stop sending player UUIDs to other clients and add a per-seat secret",
+        "rationale": "Strip `id` from other players in getPlayerView, or replace it with a public seat id, and change broadcasts to use seat index or public id. Better still, give each seat a separate random reconnect token, returned only in the create/join ack, and require it in `reconnect`. This removes seat hijacking by players and spectators."
+      },
+      {
+        "title": "Rewrite calculateRoadLength as a simple-path DFS over vertices",
+        "rationale": "Track the vertex you entered through and continue only from the far end of each edge, keeping the edge-visited set. Add exact-value tests for the 3-spoke (2), 2-2-1 (4), 2-2-2 (4), ring (6) and ring-plus-spur (7) shapes."
+      },
+      {
+        "title": "Call updateLongestRoad from placeSettlement (non-setup) and broadcast achievementChanged there",
+        "rationale": "Applies the official road-split rule straight away instead of on the next road placement, keeping VP and card holder correct on clients."
+      },
+      {
+        "title": "Make checkWinner only declare the current player the winner",
+        "rationale": "Pass the acting player or check only game.players[game.currentPlayerIndex] (with hidden VPs). Also run the check at the start of a player's turn (after endTurn / endSpecialBuild hands over) so a player who reached 10 off-turn wins when their turn begins, as the official rules say."
+      },
+      {
+        "title": "Never change game state in a failed engine call",
+        "rationale": "In respondToTrade return a typed failure (e.g. { success:false, clearOffer:true }) and let the server clear, persist and broadcast. Or have the server persist and broadcast after any call that changed state. An invariant in the playtest harness (state hash unchanged after a rejected action) would catch the whole class."
+      },
+      {
+        "title": "Add a bank ledger (19 per resource, 24 when isExtended)",
+        "rationale": "Derive bank = cap minus the sum of hands and enforce it in distributeResources (the 'nobody gets it unless only one player is owed' rule), bankTrade and yearOfPlentyPick. Monopoly and steals don't touch the bank."
+      },
+      {
+        "title": "Fix the extended dev deck to add 6 knights and 1 each of Road Building, Year of Plenty and Monopoly",
+        "rationale": "Use an explicit EXTENDED_EXTRA list instead of DEV_CARD_DISTRIBUTION.slice(0, 9), and add a composition test for both decks."
+      },
+      {
+        "title": "Move newDevCards into the playable hand at the start of each player's turn, not at the end of it",
+        "rationale": "Doing it when the turn hands over makes cards bought in the Special Building Phase playable on the buyer's next turn while still blocking same-turn play."
+      },
+      {
+        "title": "Resolve Year of Plenty in a single action",
+        "rationale": "Take the two resources as parameters to playDevCard (as Monopoly already takes its resource) so picks can't be held across the roll or discard. Optionally require free roads to be placed before the roll can happen."
+      },
+      {
+        "title": "Enforce the domestic trade rules in proposeTrade",
+        "rationale": "Require both sides to be non-empty and no resource to appear on both sides. Clear or guard the offer when turnPhase leaves 'main'."
+      }
+    ],
+    "review:client-ux": [
+      {
+        "title": "Bind player identity on every socket open, not once per client",
+        "rationale": "Fixes the phone-sleep and app-switch freeze. Either drop the reconnectKeyRef dedupe and send reconnect/joinAsSpectator on every 'open' (holding UI actions until it acks), or pass playerId via partysocket's `query` option and bind it in onConnect. The second also covers messages partysocket sends before 'open'."
+      },
+      {
+        "title": "Build the Special Building Phase UI",
+        "rationale": "Treat canSpecialBuild (specialBuildIndex === myIndex) like isMyTurn for vertex/edge taps and buying dev cards, and add a 'Done building' button that sends endSpecialBuild. Show clear status text for both the builder and the waiting current player. Without this, every SBP game stalls."
+      },
+      {
+        "title": "Confirm before leaving, and add server-side leave, skip and seat reclaim",
+        "rationale": "Ask for confirmation on the Board and Lobby back arrows and on Settings > Leave. On the server, add a lobby-phase leave that removes the seat, a host 'skip/kick' for an away player, and a way to rejoin your seat (for example by name with host approval, or a seat token shown in Status) so one mis-tap or a dead phone doesn't end the game."
+      },
+      {
+        "title": "Wipe the session only on definitive errors",
+        "rationale": "Clear the session only for 'Game not found' or 'Player not found in game'. On timeouts or 'Connection closed', keep the session and retry with backoff, showing a reconnecting banner."
+      },
+      {
+        "title": "Persist and broadcast when respondToTrade invalidates an offer",
+        "rationale": "Return success with a flag such as {traded:false, invalidated:true}, or have server.js broadcast gameState whenever game.tradeOffer changed, so stale modals close and storage matches memory. Also consider blocking bank trades and builds that spend cards in an open offer, or auto-cancelling the offer when that happens."
+      },
+      {
+        "title": "Make the board easier to tap on a phone",
+        "rationale": "Compute legal spots on the client with GL.canPlaceSettlement and GL.canPlaceRoad (the bots already do) and pass them as `highlights`. Enlarge edge hit areas or shrink vertex discs while placing roads. Allow pinch-zoom (touch-action: manipulation or a pan/zoom layer). Add pointerEvents='none' to NumberToken so robber taps on the number work."
+      },
+      {
+        "title": "Keep the primary action always visible",
+        "rationale": "Move Roll / End Turn / Confirm into a sticky action bar just above the ResourceHUD, or shrink the TurnCard on short viewports. On 360-375px-wide phones the button currently starts hidden under the fixed nav every turn."
+      },
+      {
+        "title": "Give feedback for game events and connection state",
+        "rationale": "Add toasts and haptics (navigator.vibrate) for: your turn, resources received, Monopoly/Knight played against you, trade accepted or declined by everyone, player disconnected or reconnected, and spectator joined. Set player.connected on the server in onClose and on reconnect, and pass the socket status to Board for an offline banner."
+      },
+      {
+        "title": "Follow official rules for knights, robber steals and trades",
+        "rationale": "Enable Knight in roll phase (the engine and tests already support it). Remove 'Steal nothing' when robbable players exist, and enforce it on the server. Have the proposer pick among accepting players instead of taking the first Accept, and show responses in the 'Your offer is on the table' panel."
+      },
+      {
+        "title": "Let an invite link override a stale session",
+        "rationale": "When ?room= differs from the stored session's room, ask 'Continue your old game or join the new one?' instead of silently discarding the invite. This matters most when the stored game is finished."
+      },
+      {
+        "title": "Add client flow tests for state machines the UI must handle",
+        "rationale": "Add a small test that, for each turnPhase and specialBuild combination the engine can produce, asserts the Board shows at least one action that advances the game for some player. That would have caught the SBP dead end, which the server-side bots cannot."
+      }
+    ]
+  }
+}
