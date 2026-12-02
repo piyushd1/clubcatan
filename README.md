@@ -48,8 +48,8 @@ client/         Preact + Vite PWA. src/pages for screens, src/components for
                 primitives, src/lib for the socket client, IndexedDB cache,
                 hex math and UI helpers.
 tests/          Engine suites (rules, edge cases, longest road, special build,
-                server authority, payload validation, failure purity) plus
-                two live WebSocket smoke tests.
+                server authority, payload validation, failure purity,
+                official rules) plus two live WebSocket smoke tests.
 e2e/            Playwright specs that drive the built PWA on phone profiles.
 playtest/       Bot fleet (run.mjs) and the UI playtest harness (ui/).
 wrangler.jsonc  Worker config: Durable Object binding, static assets, domain.
