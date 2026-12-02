@@ -1981,8 +1981,13 @@ export function proposeTrade(game, playerId, offer, request) {
   if (badOffer) return { success: false, error: badOffer };
   const badRequest = validateResourceMap(request, 'request');
   if (badRequest) return { success: false, error: badRequest };
-  if (sumResources(offer) + sumResources(request) === 0) {
-    return { success: false, error: 'Trade must include at least one resource' };
+  // Official trade rules (F14): no gifts and no asking for free cards, and
+  // a resource can't be on both sides (like-for-like swaps).
+  if (sumResources(offer) === 0 || sumResources(request) === 0) {
+    return { success: false, error: 'A trade must give at least one card and ask for at least one' };
+  }
+  if (RESOURCE_KEYS.some((r) => (offer[r] ?? 0) > 0 && (request[r] ?? 0) > 0)) {
+    return { success: false, error: "A trade can't give and ask for the same resource" };
   }
   
   const player = game.players[playerIndex];
@@ -2026,6 +2031,12 @@ export function respondToTrade(game, playerId, accept) {
   
   if (accept) {
     const offerer = game.players[game.tradeOffer.from];
+    
+    // F33: trading belongs to the proposer's main phase. If they have since
+    // played a Knight and are moving the robber, the offer waits.
+    if (game.turnPhase !== 'main' || game.currentPlayerIndex !== game.tradeOffer.from) {
+      return { success: false, error: `${offerer.name} can't trade right now` };
+    }
     
     // The offerer may have spent the offered goods (bank trade, build) since
     // proposing. Re-check so neither side can go negative. A failed call must

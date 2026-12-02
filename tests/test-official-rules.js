@@ -162,11 +162,57 @@ function testRedNumbers() {
 }
 
 // ---------------------------------------------------------------------------
+// F14 / F33 trade rules
+// ---------------------------------------------------------------------------
+function testTradeRules() {
+  section('F14 / F33 — TRADE RULES');
+  const setup = () => {
+    const game = mainGame();
+    game.players[0].resources = { brick: 2, lumber: 2, wool: 0, grain: 0, ore: 0 };
+    game.players[1].resources = { brick: 0, lumber: 0, wool: 2, grain: 2, ore: 1 };
+    return game;
+  };
+  {
+    const game = setup();
+    const me = game.players[0].id;
+    const gift = GameLogic.proposeTrade(game, me, { brick: 1 }, {});
+    assert(!gift.success && gift.error === 'A trade must give at least one card and ask for at least one', 'a gift (nothing asked) is refused');
+    const beg = GameLogic.proposeTrade(game, me, {}, { ore: 1 });
+    assert(!beg.success, 'asking for cards for nothing is refused');
+    const same = GameLogic.proposeTrade(game, me, { brick: 1, lumber: 1 }, { brick: 1, wool: 1 });
+    assert(!same.success && same.error === "A trade can't give and ask for the same resource", 'brick on both sides is refused');
+    assert(game.tradeOffer === null, 'no offer was recorded');
+    const ok = GameLogic.proposeTrade(game, me, { brick: 1 }, { wool: 1 });
+    assert(ok.success, 'one brick for one sheep is fine');
+  }
+  {
+    // F33: the proposer plays a Knight; while they move the robber the
+    // offer can't be accepted.
+    const game = setup();
+    const me = game.players[0].id;
+    GameLogic.proposeTrade(game, me, { brick: 1 }, { wool: 1 });
+    game.players[0].developmentCards = ['knight'];
+    const k = GameLogic.playDevCard(game, me, 'knight');
+    assert(k.success && game.turnPhase === 'robber', 'the proposer plays a Knight');
+    const before = JSON.stringify(game);
+    const acc = GameLogic.respondToTrade(game, game.players[1].id, true);
+    assert(!acc.success && acc.error === `${game.players[0].name} can't trade right now`, `accepting during the robber move is refused (${acc.error})`);
+    assert(JSON.stringify(game) === before, 'the refused accept changed nothing');
+    const target = Object.keys(game.hexes).find((h) => h !== game.robber);
+    GameLogic.moveRobber(game, me, target, null);
+    assert(game.turnPhase === 'main', 'back in the main phase after the robber');
+    const acc2 = GameLogic.respondToTrade(game, game.players[1].id, true);
+    assert(acc2.success && acc2.traded, 'now the offer can be accepted');
+  }
+}
+
+// ---------------------------------------------------------------------------
 // Run
 // ---------------------------------------------------------------------------
 try {
   testFiniteBank();
   testRedNumbers();
+  testTradeRules();
 } catch (err) {
   console.log(`${C.red}\nTest error: ${err.stack}${C.reset}`);
   failed++;

@@ -1023,7 +1023,7 @@ function TradePanel({ me, game, client, isMyTurn, turnPhase, phase, myIndex, onC
             ) : (
               <>
                 <p className="text-xs text-on-surface-variant">
-                  Offer a bundle to the expedition. Any player can accept or decline.
+                  Offer cards to the other players. Anyone can accept or decline.
                 </p>
                 <PlayerTradeSection
                   me={me}
@@ -1084,11 +1084,15 @@ function PlayerTradeSection({ me, game, client, myIndex, tradable, onClose, push
 
   const totalOffer = RESOURCE_ORDER.reduce((s, r) => s + (offer[r] ?? 0), 0);
   const totalRequest = RESOURCE_ORDER.reduce((s, r) => s + (request[r] ?? 0), 0);
+  // Official rules (F14): give at least one card, ask for at least one, and
+  // never the same resource on both sides.
+  const sameOnBothSides = RESOURCE_ORDER.some((r) => (offer[r] ?? 0) > 0 && (request[r] ?? 0) > 0);
   const canPropose =
     tradable &&
     !myOffer &&
     totalOffer > 0 &&
     totalRequest > 0 &&
+    !sameOnBothSides &&
     RESOURCE_ORDER.every((r) => (resources[r] ?? 0) >= (offer[r] ?? 0));
 
   const propose = async () => {
@@ -1145,8 +1149,11 @@ function PlayerTradeSection({ me, game, client, myIndex, tradable, onClose, push
         setBundle={setRequest}
         disabled={!tradable || busy}
       />
+      {sameOnBothSides ? (
+        <p className="text-xs font-semibold text-secondary">You can&rsquo;t give and ask for the same resource.</p>
+      ) : null}
       <Button onClick={propose} disabled={!canPropose || busy}>
-        {busy ? 'Proposing…' : 'Propose to Expedition'}
+        {busy ? 'Offering…' : 'Offer to everyone'}
       </Button>
     </div>
   );
