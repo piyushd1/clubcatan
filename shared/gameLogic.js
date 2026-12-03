@@ -2649,7 +2649,8 @@ function updateLargestArmy(game) {
 // ============================================================================
 
 /** 
- * Check whether the player whose turn it is has won (10+ victory points).
+ * Check whether the player whose turn it is has won (10 victory points, or
+ * the table's points-to-win setting).
  *
  * Official rule: you can only win on your own turn. Points gained during
  * someone else's turn (a Special Building purchase, a recount that hands you
@@ -2664,7 +2665,7 @@ function checkWinner(game) {
   if (!player) return;
   // Total VP = visible VP + hidden VP from dev cards
   const totalVP = player.victoryPoints + (player.hiddenVictoryPoints || 0);
-  if (totalVP < 10) return;
+  if (totalVP < settingsOf(game).victoryPoints) return;
   game.phase = 'finished';
   game.winner = player.id;
   // Reveal ALL players' hidden VPs when game ends (so everyone can see final scores)

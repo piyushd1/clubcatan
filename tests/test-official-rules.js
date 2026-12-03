@@ -365,6 +365,27 @@ function testSettingsModel() {
 }
 
 // ---------------------------------------------------------------------------
+// Points to win
+// ---------------------------------------------------------------------------
+function testPointsToWin() {
+  section('SETTING — POINTS TO WIN');
+  const at = (target, vp) => {
+    const game = mainGame();
+    game.settings = { ...GameLogic.DEFAULT_SETTINGS, victoryPoints: target };
+    game.players[0].victoryPoints = vp - 1;
+    game.players[0].resources = { brick: 0, lumber: 0, wool: 1, grain: 1, ore: 1 };
+    game.devCardDeck = ['victoryPoint'];
+    GameLogic.buyDevCard(game, game.players[0].id); // +1 hidden VP
+    return game;
+  };
+  assert(at(8, 8).phase === 'finished', '8-point table: 8 points wins');
+  assert(at(12, 10).phase === 'playing', '12-point table: 10 points is not a win');
+  assert(at(12, 11).phase === 'playing', '12-point table: 11 points is not a win');
+  assert(at(12, 12).phase === 'finished', '12-point table: 12 points wins');
+  assert(at(10, 10).phase === 'finished', 'official table: 10 points wins');
+}
+
+// ---------------------------------------------------------------------------
 // Run
 // ---------------------------------------------------------------------------
 try {
@@ -376,6 +397,7 @@ try {
   testFixedColours();
   testDevCardDetails();
   testSettingsModel();
+  testPointsToWin();
 } catch (err) {
   console.log(`${C.red}\nTest error: ${err.stack}${C.reset}`);
   failed++;

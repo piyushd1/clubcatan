@@ -65,7 +65,7 @@ export function Lobby({ roomCode, playerId, onStart, onLeave, onCopy, busy }) {
           <h2 className="mb-3 text-base font-bold text-on-surface">Expedition Charter</h2>
           <ul className="flex flex-col gap-2 text-sm">
             <SettingRow label="Map" value={isExtended ? '5-6 player extended' : 'Classic 3-4'} />
-            <SettingRow label="Victory points" value={game?.victoryPointsToWin ?? 10} />
+            <SettingRow label="Victory points" value={game?.settings?.victoryPoints ?? 10} />
           </ul>
           {unofficial ? (
             <p role="note" data-testid="unofficial-note" className="mt-3 rounded-md bg-surface-container px-3 py-2 text-sm text-on-surface-variant">

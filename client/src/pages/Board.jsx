@@ -1629,7 +1629,7 @@ function ResourcePickerModal({ title, body, onPick, onCancel }) {
 function StatusPanel({ game, me, playerId, currentIndex, onClose }) {
   const players = game?.players ?? [];
   const winner = findWinner(players, game?.winner);
-  const victoryTarget = game?.victoryPointsToWin ?? 10;
+  const victoryTarget = game?.settings?.victoryPoints ?? 10;
 
   // Public VP is authoritative during the game. Hidden VP dev cards only
   // flip public once the game ends — getPlayerView masks them for others.
