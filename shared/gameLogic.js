@@ -176,6 +176,61 @@ function isCurrentPlayer(game, playerId) {
 }
 
 // ============================================================================
+// TABLE SETTINGS (Phase 2.5)
+// ============================================================================
+//
+// Colonist-style options. The official rule is the default for each, chosen
+// on the Create screen and changeable by the host until the game starts.
+
+/** Official values. A game saved before settings existed plays by these. */
+export const DEFAULT_SETTINGS = Object.freeze({
+  dice: 'random',          // 'random' | 'balanced' (a shuffled deck of the 36 rolls)
+  friendlyRobber: false,   // no robber next to players with 2 points or fewer
+  hideBank: false,         // hide how many cards the bank holds
+  victoryPoints: 10,       // points to win
+  discardLimit: 7,         // a 7 makes players holding more than this discard half
+  robberFreeRounds: 0,     // opening rounds in which a 7 doesn't move the robber
+});
+
+/** What each setting accepts. Shared by the engine and party/validate.js. */
+export const SETTING_RULES = Object.freeze({
+  dice: (v) => v === 'random' || v === 'balanced',
+  friendlyRobber: (v) => typeof v === 'boolean',
+  hideBank: (v) => typeof v === 'boolean',
+  victoryPoints: (v) => Number.isInteger(v) && v >= 8 && v <= 15,
+  discardLimit: (v) => v === 7 || v === 9,
+  robberFreeRounds: (v) => v === 0 || v === 2,
+});
+
+/**
+ * Check a settings object (a full set or a partial change). Returns an error
+ * string, or null when every key is known and every value allowed.
+ */
+export function settingsError(patch) {
+  if (!patch || typeof patch !== 'object' || Array.isArray(patch)) return 'Invalid settings';
+  for (const [key, value] of Object.entries(patch)) {
+    if (!Object.hasOwn(SETTING_RULES, key)) return `Unknown setting: ${key}`;
+    if (!SETTING_RULES[key](value)) return `Invalid value for ${key}`;
+  }
+  return null;
+}
+
+/** The game's settings with defaults filled in (for games saved before Phase 2.5). */
+export function settingsOf(game) {
+  return { ...DEFAULT_SETTINGS, ...(game?.settings ?? {}) };
+}
+
+/** Host changes the table rules in the lobby. Only known keys, only before Start. */
+export function updateSettings(game, playerId, patch) {
+  if (game.phase !== 'waiting') return { success: false, error: 'The rules are fixed once the game starts' };
+  if (game.hostId !== playerId) return { success: false, error: 'Only the host can change the rules' };
+  const bad = settingsError(patch);
+  if (bad) return { success: false, error: bad };
+  game.settings = { ...settingsOf(game), ...patch };
+  return { success: true, settings: game.settings };
+}
+
+// ============================================================================
 // BOARD LAYOUT CONFIGURATION
 // ============================================================================
 
@@ -879,9 +934,10 @@ function layOutBoard(positions, terrainDist, tokens) {
  * @param hostPlayer - Player object {id, name} for the host
  * @param isExtended - Whether to use 5-6 player expansion board
  * @param enableSpecialBuild - Whether to enable special building phase (5-6 player rule)
+ * @param settings - Table rules (see DEFAULT_SETTINGS); missing keys take the official value
  * @returns Complete game state object
  */
-export function createGame(gameId, hostPlayer, isExtended = false, enableSpecialBuild = true) {
+export function createGame(gameId, hostPlayer, isExtended = false, enableSpecialBuild = true, settings = {}) {
   // Select board configuration based on game mode
   const HEX_POSITIONS = isExtended ? HEX_POSITIONS_EXTENDED : HEX_POSITIONS_STANDARD;
   const TERRAIN_DISTRIBUTION = isExtended ? TERRAIN_DISTRIBUTION_EXTENDED : TERRAIN_DISTRIBUTION_STANDARD;
@@ -931,6 +987,8 @@ export function createGame(gameId, hostPlayer, isExtended = false, enableSpecial
     isExtended, // 5-6 player extension flag
     maxPlayers: MAX_PLAYERS,
     enableSpecialBuild, // Whether special building phase is enabled (optional rule)
+    // Table rules; callers validate first (settingsError), bad keys are dropped here.
+    settings: { ...DEFAULT_SETTINGS, ...(settingsError(settings) ? {} : settings) },
     specialBuildingPhase: false, // True during special building phase
     specialBuildIndex: 0, // Which player is currently in special build phase
     ports, // Port locations and types

@@ -331,6 +331,40 @@ function testDevCardDetails() {
 }
 
 // ---------------------------------------------------------------------------
+// Phase 2.5 table settings
+// ---------------------------------------------------------------------------
+function testSettingsModel() {
+  section('PHASE 2.5 — TABLE SETTINGS');
+  const g = GameLogic.createGame('R', { id: 'A', name: 'Ada' }, false, false);
+  assert(JSON.stringify(g.settings) === JSON.stringify(GameLogic.DEFAULT_SETTINGS), 'a new game uses the official rules');
+  const h = GameLogic.createGame('R', { id: 'A', name: 'Ada' }, false, false, { dice: 'balanced', victoryPoints: 12 });
+  assert(h.settings.dice === 'balanced' && h.settings.victoryPoints === 12 && h.settings.discardLimit === 7, 'house rules on create, the rest official');
+  const bad = GameLogic.createGame('R', { id: 'A', name: 'Ada' }, false, false, { victoryPoints: 99 });
+  assert(bad.settings.victoryPoints === 10, 'invalid settings on create fall back to official');
+  GameLogic.addPlayer(h, { id: 'B', name: 'Bea' });
+
+  const before = JSON.stringify(h);
+  const guest = GameLogic.updateSettings(h, 'B', { hideBank: true });
+  assert(!guest.success && guest.error === 'Only the host can change the rules', 'only the host can change the rules');
+  const unknown = GameLogic.updateSettings(h, 'A', { turbo: true });
+  assert(!unknown.success && unknown.error === 'Unknown setting: turbo', 'unknown setting refused');
+  const range = GameLogic.updateSettings(h, 'A', { victoryPoints: 7 });
+  assert(!range.success, 'points to win below 8 refused');
+  assert(JSON.stringify(h) === before, 'refused changes leave the game untouched');
+  const ok = GameLogic.updateSettings(h, 'A', { hideBank: true, victoryPoints: 8 });
+  assert(ok.success && h.settings.hideBank && h.settings.victoryPoints === 8 && h.settings.dice === 'balanced', 'the host changes two rules; the others stay');
+
+  GameLogic.startGame(h);
+  const late = GameLogic.updateSettings(h, h.hostId, { hideBank: false });
+  assert(!late.success && late.error === 'The rules are fixed once the game starts', 'no changes after Start');
+  assert(GameLogic.getPlayerView(h, 'A').settings.victoryPoints === 8, 'views carry the settings');
+
+  const legacy = GameLogic.createGame('R', { id: 'A', name: 'Ada' }, false, false);
+  delete legacy.settings; // a game saved before Phase 2.5
+  assert(GameLogic.settingsOf(legacy).discardLimit === 7 && GameLogic.settingsOf(legacy).dice === 'random', 'older saved games read as official rules');
+}
+
+// ---------------------------------------------------------------------------
 // Run
 // ---------------------------------------------------------------------------
 try {
@@ -341,6 +375,7 @@ try {
   testExtendedComponents();
   testFixedColours();
   testDevCardDetails();
+  testSettingsModel();
 } catch (err) {
   console.log(`${C.red}\nTest error: ${err.stack}${C.reset}`);
   failed++;

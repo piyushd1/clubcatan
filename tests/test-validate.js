@@ -62,7 +62,7 @@ logSection('COVERAGE — every server handler has a validator');
     'startGame', 'shuffleBoard', 'rollDice', 'discardCards', 'moveRobber',
     'placeSettlement', 'placeRoad', 'upgradeToCity', 'buyDevCard', 'playDevCard',
     'bankTrade', 'proposeTrade', 'respondToTrade', 'cancelTrade',
-    'endTurn', 'endSpecialBuild', 'getPlayersOnHex', 'chatMessage', 'ping', 'leaveGame',
+    'endTurn', 'endSpecialBuild', 'getPlayersOnHex', 'chatMessage', 'ping', 'leaveGame', 'updateSettings',
   ];
   for (const h of handlers) assert(typeof VALIDATORS[h] === 'function', `validator exists for ${h}`);
   rejects('advanceSetup', {}, 'removed advanceSetup type is unknown', 'Unknown message type: advanceSetup');
@@ -164,6 +164,19 @@ logSection('RESOURCES — maps, keys, amounts');
   rejects('bankTrade', { giveResource: 'brick', giveAmount: -4, getResource: 'ore' }, 'negative give rejected');
   rejects('bankTrade', { giveResource: 'brick', giveAmount: 4, getResource: 'gold' }, 'unknown get rejected', 'Invalid resource');
   rejects('bankTrade', { giveResource: 'brick', giveAmount: '4', getResource: 'ore' }, 'string amount rejected');
+
+  log('\n--- table settings (Phase 2.5) ---', 'magenta');
+  accepts('createGame', { playerName: 'Ada', settings: { dice: 'balanced', victoryPoints: 12 } }, 'create with house rules');
+  accepts('createGame', { playerName: 'Ada' }, 'create without settings (official rules)');
+  rejects('createGame', { playerName: 'Ada', settings: { victoryPoints: 30 } }, 'points to win out of range', 'Invalid value for victoryPoints');
+  rejects('createGame', { playerName: 'Ada', settings: { turbo: true } }, 'unknown setting', 'Unknown setting: turbo');
+  rejects('createGame', { playerName: 'Ada', settings: { discardLimit: 8 } }, 'discard limit must be 7 or 9', 'Invalid value for discardLimit');
+  rejects('createGame', { playerName: 'Ada', settings: { friendlyRobber: 'yes' } }, 'string for a boolean setting', 'Invalid value for friendlyRobber');
+  rejects('createGame', { playerName: 'Ada', settings: ['dice'] }, 'settings must be an object', 'Invalid settings');
+  rejects('createGame', { playerName: 'Ada', settings: JSON.parse('{"__proto__": {"x": 1}}') }, '__proto__ key rejected', 'Unknown setting: __proto__');
+  accepts('updateSettings', { settings: { hideBank: true } }, 'one setting changed');
+  rejects('updateSettings', { settings: {} }, 'empty change rejected', 'No settings to change');
+  rejects('updateSettings', {}, 'missing settings rejected', 'Invalid settings');
 
   log('\n--- Year of Plenty (one action, F20) / respondToTrade ---', 'magenta');
   accepts('playDevCard', { cardType: 'yearOfPlenty', params: { resources: ['grain', 'ore'] } }, 'two picks with the play');

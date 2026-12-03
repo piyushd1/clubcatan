@@ -249,7 +249,7 @@ const HANDLERS = {
   // LOBBY
   // --------------------------------------------------------------------------
 
-  async createGame(conn, { playerName, isExtended = false, enableSpecialBuild = false }, ackId) {
+  async createGame(conn, { playerName, isExtended = false, enableSpecialBuild = false, settings = {} }, ackId) {
     if (this.game) return this.ack(conn, ackId, false, 'A game already exists in this room');
     const playerId = crypto.randomUUID();
     const secret = crypto.randomUUID();
@@ -257,7 +257,8 @@ const HANDLERS = {
       this.name,
       { id: playerId, name: playerName, secret },
       isExtended,
-      enableSpecialBuild
+      enableSpecialBuild,
+      settings
     );
     this.game.createdAt = Date.now();
     this.bindPlayer(conn, playerId);
@@ -318,6 +319,20 @@ const HANDLERS = {
       gameState: GameLogic.getPlayerView(game, playerId),
     });
     this.broadcast({ type: 'playerJoined', playerName });
+    this.broadcastGameState();
+  },
+
+  /** Host changes the table rules before Start (Phase 2.5). */
+  async updateSettings(conn, { settings }, ackId) {
+    const playerId = this.requirePlayer(conn, ackId);
+    const game = this.requireGame(conn, ackId);
+    if (!playerId || !game) return;
+    const result = GameLogic.updateSettings(game, playerId, settings);
+    if (!result.success) return this.ack(conn, ackId, false, result.error);
+    await this.persist();
+    this.ack(conn, ackId, true, { settings: result.settings });
+    const by = game.players.find((p) => p.id === playerId)?.name ?? 'The host';
+    this.broadcast({ type: 'settingsChanged', by, settings: result.settings });
     this.broadcastGameState();
   },
 

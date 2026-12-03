@@ -12,7 +12,7 @@
  * reaching here (see onMessage), and types with no payload accept anything.
  */
 
-import { DEV_CARDS, RESOURCE_KEYS } from '../shared/gameLogic.js';
+import { DEV_CARDS, RESOURCE_KEYS, settingsError } from '../shared/gameLogic.js';
 
 export class ValidationError extends Error {}
 
@@ -122,6 +122,15 @@ export function cardType(value) {
   return value;
 }
 
+/** Table rules (full or partial): known keys and allowed values only. */
+export function settings(value, { required = false } = {}) {
+  if (value === undefined && !required) return {};
+  const err = settingsError(value);
+  if (err) fail(err);
+  if (required && Object.keys(value).length === 0) fail('No settings to change');
+  return { ...value };
+}
+
 // ---------- per-message validators ----------
 
 const DEV_CARD_VALUES = Object.values(DEV_CARDS);
@@ -136,7 +145,9 @@ export const VALIDATORS = {
     isExtended: optionalBool(p.isExtended, 'isExtended', false),
     // Off until the client has Special Building controls (F02/F29); see CreateExpeditionForm.
     enableSpecialBuild: optionalBool(p.enableSpecialBuild, 'enableSpecialBuild', false),
+    settings: settings(p.settings),
   }),
+  updateSettings: (p) => ({ settings: settings(p.settings, { required: true }) }),
   joinGame: (p) => ({
     playerName: name(p.playerName),
     joinToken: p.joinToken === undefined || p.joinToken === null ? undefined : playerId(p.joinToken, 'Join token'),
