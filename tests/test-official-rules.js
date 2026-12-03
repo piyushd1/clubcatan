@@ -482,6 +482,70 @@ function testBalancedDice() {
 }
 
 // ---------------------------------------------------------------------------
+// Friendly robber
+// ---------------------------------------------------------------------------
+function testFriendlyRobber() {
+  section('SETTING — FRIENDLY ROBBER');
+  const setup = (friendly) => {
+    const game = mainGame();
+    game.settings = { ...GameLogic.DEFAULT_SETTINGS, friendlyRobber: friendly };
+    game.turnPhase = 'robber';
+    const keys = Object.keys(game.hexes).filter((k) => k !== game.robber);
+    const [small, big] = keys;
+    const at = (k, dir, owner) => {
+      const { q, r } = game.hexes[k];
+      game.vertices[`v_${q}_${r}_${dir}`] = { building: 'settlement', owner };
+    };
+    at(small, 0, 1); // seat 1: 2 points, protected
+    at(big, 0, 2);   // seat 2: 3 points, fair game
+    game.players[1].victoryPoints = 2;
+    game.players[2].victoryPoints = 3;
+    game.players[1].resources.ore = 1;
+    game.players[2].resources.ore = 1;
+    return { game, small, big, me: game.players[0].id };
+  };
+  {
+    const { game, small, big, me } = setup(true);
+    const blocked = GameLogic.robberBlockedHexes(game);
+    assert(blocked.includes(small) && !blocked.includes(big), "hexes next to a 2-point player are blocked; a 3-point player's are not");
+    assert(GameLogic.getPlayerView(game, me).robberBlocked.includes(small), 'the view lists blocked hexes for the board highlights');
+    const before = JSON.stringify(game);
+    const r = GameLogic.moveRobber(game, me, small, game.players[1].id);
+    assert(!r.success && r.error === `Friendly robber: ${game.players[1].name} has 2 points or fewer`, `blocked hex refused (${r.error})`);
+    assert(JSON.stringify(game) === before, 'the refusal changed nothing');
+    const ok = GameLogic.moveRobber(game, me, big, game.players[2].id);
+    assert(ok.success, "the 3-point player's hex is allowed");
+  }
+  {
+    // The mover's own low score never shields a hex from themselves.
+    const game = mainGame();
+    game.settings = { ...GameLogic.DEFAULT_SETTINGS, friendlyRobber: true };
+    const mine = Object.keys(game.hexes).find((k) => k !== game.robber);
+    const { q, r } = game.hexes[mine];
+    game.vertices[`v_${q}_${r}_0`] = { building: 'settlement', owner: 0 };
+    game.players[0].victoryPoints = 1;
+    assert(!GameLogic.robberBlockedHexes(game).includes(mine), "the mover's own 1-point settlement doesn't block its hex for them");
+  }
+  {
+    // Everyone is small early on: if every hex is blocked, nothing is.
+    const game = mainGame();
+    game.settings = { ...GameLogic.DEFAULT_SETTINGS, friendlyRobber: true };
+    for (const k of Object.keys(game.hexes)) {
+      const { q, r } = game.hexes[k];
+      game.vertices[`v_${q}_${r}_0`] = { building: 'settlement', owner: 1 };
+      game.vertices[`v_${q}_${r}_3`] = { building: 'settlement', owner: 1 };
+    }
+    game.players[1].victoryPoints = 2;
+    assert(GameLogic.robberBlockedHexes(game).length === 0, 'when every hex would be blocked, none is');
+  }
+  {
+    const { game, small, me } = setup(false);
+    assert(GameLogic.robberBlockedHexes(game).length === 0, 'rule off: nothing blocked');
+    assert(GameLogic.moveRobber(game, me, small, game.players[1].id).success, 'rule off: the small player can be robbed');
+  }
+}
+
+// ---------------------------------------------------------------------------
 // Run
 // ---------------------------------------------------------------------------
 try {
@@ -496,6 +560,7 @@ try {
   testPointsToWin();
   testDiscardAndRestingRobber();
   testBalancedDice();
+  testFriendlyRobber();
 } catch (err) {
   console.log(`${C.red}\nTest error: ${err.stack}${C.reset}`);
   failed++;

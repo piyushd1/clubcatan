@@ -1370,6 +1370,24 @@ export function discardCards(game, playerId, resources) {
   return { success: true };
 }
 
+/** With the friendly robber, players at or below this many visible points are protected. */
+export const FRIENDLY_ROBBER_POINTS = 2;
+
+/**
+ * Hexes the robber can't go to under the friendly-robber house rule (as on
+ * colonist): any hex touching a settlement or city of another player with 2
+ * or fewer visible points. If that would leave nowhere to go, nothing is
+ * blocked. Empty when the rule is off.
+ */
+export function robberBlockedHexes(game, moverIndex = game.currentPlayerIndex) {
+  if (!settingsOf(game).friendlyRobber) return [];
+  const blocked = Object.keys(game.hexes).filter((k) =>
+    getPlayersOnHex(game, k, moverIndex).some((i) => (game.players[i]?.victoryPoints ?? 0) <= FRIENDLY_ROBBER_POINTS)
+  );
+  const open = Object.keys(game.hexes).some((k) => k !== game.robber && !blocked.includes(k));
+  return open ? blocked : [];
+}
+
 /** 
  * Move the robber to a new hex and optionally steal from a player
  * 
@@ -1397,6 +1415,13 @@ export function moveRobber(game, playerId, hexKey, stealFromPlayerId) {
   
   if (hexKey === game.robber) {
     return { success: false, error: 'Must move robber to a different hex' };
+  }
+  
+  if (robberBlockedHexes(game).includes(hexKey)) {
+    const shielded = getPlayersOnHex(game, hexKey, game.currentPlayerIndex)
+      .filter((i) => (game.players[i].victoryPoints ?? 0) <= FRIENDLY_ROBBER_POINTS)
+      .map((i) => game.players[i].name);
+    return { success: false, error: `Friendly robber: ${shielded.join(' and ')} ${shielded.length === 1 ? 'has' : 'have'} ${FRIENDLY_ROBBER_POINTS} points or fewer` };
   }
   
   // Validate the steal target BEFORE moving the robber so a bad target leaves
@@ -2748,6 +2773,7 @@ export function getPlayerView(game, playerId) {
     myPorts: getPlayerPorts(game, playerIndex),
     tradeRatios,
     bank: bankCounts(game),
+    robberBlocked: robberBlockedHexes(game),
     hasRolledThisTurn: game.hasRolledThisTurn
   };
 }
