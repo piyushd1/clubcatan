@@ -1185,14 +1185,15 @@ export function rollDice(game, playerId) {
     return { success: false, error: 'Cannot roll now' };
   }
   
-  const die1 = Math.floor(secureRandom() * 6) + 1;
-  const die2 = Math.floor(secureRandom() * 6) + 1;
+  const rules = settingsOf(game);
+  const [die1, die2] = rules.dice === 'balanced'
+    ? drawBalancedRoll(game)
+    : [Math.floor(secureRandom() * 6) + 1, Math.floor(secureRandom() * 6) + 1];
   const total = die1 + die2;
   
   game.diceRoll = { die1, die2, total };
   game.hasRolledThisTurn = true;
   
-  const rules = settingsOf(game);
   if (total === 7 && rules.robberFreeRounds > 0 &&
       Number.isInteger(game.turnNumber) && game.turnNumber <= rules.robberFreeRounds * game.players.length) {
     // House rule: in the opening rounds a 7 pays nothing and the robber rests.
@@ -1226,6 +1227,24 @@ export function rollDice(game, playerId) {
     game.turnPhase = 'main';
     return { success: true, roll: game.diceRoll, resourceGains: gains, shortages };
   }
+}
+
+/** Every way two dice can land: 36 rolls, each 1/36 of the time. */
+const ALL_DICE_ROLLS = Array.from({ length: 36 }, (_, i) => [Math.floor(i / 6) + 1, (i % 6) + 1]);
+/** Reshuffle when this many rolls are left, so the last few aren't predictable. */
+export const BALANCED_RESHUFFLE_AT = 5;
+
+/**
+ * Balanced dice (house rule, like Catan's Event Cards variant): rolls come
+ * from a shuffled deck of the 36 combinations, reshuffled when 5 remain, so
+ * over each deck every number shows up as often as the odds say. The deck
+ * is server-only; getPlayerView leaves it out so nobody can count it.
+ */
+function drawBalancedRoll(game) {
+  if (!Array.isArray(game.diceDeck) || game.diceDeck.length <= BALANCED_RESHUFFLE_AT) {
+    game.diceDeck = shuffle(ALL_DICE_ROLLS.map((r) => [...r]));
+  }
+  return game.diceDeck.pop();
 }
 
 /** 
@@ -2717,8 +2736,12 @@ export function getPlayerView(game, playerId) {
   // After game ends, all information is public
   const isGameOver = game.phase === 'finished';
   
+  // The balanced-dice deck stays on the server: knowing it would tell you
+  // the coming rolls.
+  const { diceDeck: _diceDeck, ...shared } = game;
+  
   return {
-    ...game,
+    ...shared,
     players: game.players.map((p, idx) => publicPlayer(p, isGameOver || idx === playerIndex)),
     devCardDeck: game.devCardDeck.length,
     myIndex: playerIndex,

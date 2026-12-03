@@ -435,6 +435,53 @@ function testDiscardAndRestingRobber() {
 }
 
 // ---------------------------------------------------------------------------
+// Balanced dice
+// ---------------------------------------------------------------------------
+function testBalancedDice() {
+  section('SETTING — BALANCED DICE');
+  const game = mainGame();
+  for (const k of Object.keys(game.hexes)) game.hexes[k].number = null; // rolls pay nothing
+  game.settings = { ...GameLogic.DEFAULT_SETTINGS, dice: 'balanced' };
+  const me = game.players[0].id;
+  const roll = () => {
+    game.turnPhase = 'roll';
+    game.hasRolledThisTurn = false;
+    game.discardingPlayers = [];
+    const r = GameLogic.rollDice(game, me);
+    return `${r.roll.die1}${r.roll.die2}`;
+  };
+  const first = roll();
+  assert(game.diceDeck.length === 35, 'the first roll draws from a fresh 36-roll deck');
+  const seen = new Set([first]);
+  let repeats = 0;
+  for (let i = 1; i < 36 - GameLogic.BALANCED_RESHUFFLE_AT; i++) {
+    const r = roll();
+    if (seen.has(r)) repeats++;
+    seen.add(r);
+  }
+  assert(repeats === 0 && seen.size === 31, '31 rolls before the reshuffle: no exact roll repeats');
+  assert(game.diceDeck.length === GameLogic.BALANCED_RESHUFFLE_AT, '5 rolls left in the deck');
+  roll();
+  assert(game.diceDeck.length === 35, 'with 5 left, the deck is reshuffled for the next roll');
+
+  // Over many decks, each total turns up at its true rate.
+  const totals = {};
+  for (let i = 0; i < 3100; i++) {
+    const r = roll();
+    const t = Number(r[0]) + Number(r[1]);
+    totals[t] = (totals[t] ?? 0) + 1;
+  }
+  assert(Math.abs(totals[7] / 3100 - 6 / 36) < 0.02, `7s at ${(100 * totals[7] / 3100).toFixed(1)}% (expected 16.7%)`);
+
+  const view = GameLogic.getPlayerView(game, me);
+  assert(!('diceDeck' in view), 'no view carries the dice deck');
+  const r2 = mainGame();
+  r2.turnPhase = 'roll';
+  GameLogic.rollDice(r2, r2.players[0].id);
+  assert(r2.diceDeck === undefined, 'random dice use no deck');
+}
+
+// ---------------------------------------------------------------------------
 // Run
 // ---------------------------------------------------------------------------
 try {
@@ -448,6 +495,7 @@ try {
   testSettingsModel();
   testPointsToWin();
   testDiscardAndRestingRobber();
+  testBalancedDice();
 } catch (err) {
   console.log(`${C.red}\nTest error: ${err.stack}${C.reset}`);
   failed++;

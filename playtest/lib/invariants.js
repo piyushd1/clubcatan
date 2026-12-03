@@ -97,6 +97,8 @@ export function checkInvariants(view) {
 
     // Privacy: the per-seat reconnect secret must never appear in any view.
     if ('secret' in p) bad('privacy-secret', `${p.name} view carries a seat secret`);
+    // Privacy: the balanced-dice deck would reveal the coming rolls.
+    if (idx === 0 && 'diceDeck' in view) bad('privacy-dice-deck', 'a view carries the balanced-dice deck');
     // Privacy: other players' hands must be masked to counts during play.
     if (!isOver && !isSelf) {
       if (typeof p.resources !== 'number') bad('privacy-resources', `${p.name} resources leaked`);
