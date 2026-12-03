@@ -70,6 +70,13 @@ const MATRIX = [
     players: [P('Ada', 'builder', 501), P('Bea', 'builder', 502), P('Cal', 'builder', 503), P('Dee', 'builder', 504)],
   },
   {
+    // Every Phase 2.5 house rule at once.
+    label: '4p-house-rules',
+    isExtended: false,
+    settings: { dice: 'balanced', friendlyRobber: true, hideBank: true, victoryPoints: 12, discardLimit: 9, robberFreeRounds: 2 },
+    players: [P('Ada', 'builder', 551), P('Bea', 'aggro', 552), P('Cal', 'trader', 553), P('Dee', 'random', 554)],
+  },
+  {
     label: '5p-extended-sbp-on',
     isExtended: true,
     enableSpecialBuild: true,
@@ -92,7 +99,7 @@ const MATRIX = [
   },
 ];
 
-const QUICK = ['2p-standard-duel', '4p-standard-all-styles'];
+const QUICK = ['2p-standard-duel', '4p-standard-all-styles', '4p-house-rules'];
 const only = opt('only', null); // comma-separated labels: run just those cases
 const selected = only
   ? MATRIX.filter((m) => only.split(',').includes(m.label))

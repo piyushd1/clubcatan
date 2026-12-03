@@ -250,8 +250,8 @@ function App() {
     }).catch(() => {});
   }, [setGame, clearInvite]);
 
-  const handleCreate = useCallback(async ({ playerName, isExtended, enableSpecialBuild }) => {
-    const attempt = { kind: 'create', playerName, isExtended, enableSpecialBuild };
+  const handleCreate = useCallback(async ({ playerName, isExtended, enableSpecialBuild, settings }) => {
+    const attempt = { kind: 'create', playerName, isExtended, enableSpecialBuild, settings };
     if (!navigator.onLine) {
       setError({ text: OFFLINE_HINT, retry: false, attempt });
       return;
@@ -267,7 +267,7 @@ function App() {
         setPending({ roomCode });
         const c = await openClientFor(roomCode);
         try {
-          const result = await c.call('createGame', { playerName, isExtended, enableSpecialBuild });
+          const result = await c.call('createGame', { playerName, isExtended, enableSpecialBuild, ...(settings ? { settings } : {}) });
           c.markBound();
           await seatTaken(roomCode, playerName, result, { host: true });
           break;
@@ -413,6 +413,18 @@ function App() {
     }
   }, [session, pushNotification]);
 
+  /** Host changes the table rules in the lobby (Phase 2.5). */
+  const handleUpdateSettings = useCallback(async (patch) => {
+    if (!client || !patch || Object.keys(patch).length === 0) return true;
+    try {
+      await client.call('updateSettings', { settings: patch });
+      return true;
+    } catch (err) {
+      pushNotification(friendlyError(err, 'Could not change the rules'));
+      return false;
+    }
+  }, [client, pushNotification]);
+
   const handleStart = useCallback(async () => {
     if (!client) return;
     setBusy(true);
@@ -530,6 +542,7 @@ function App() {
           onStart={handleStart}
           onLeave={handleLeave}
           onCopy={handleCopy}
+          onUpdateSettings={handleUpdateSettings}
         />
       ) : (
         <Board
