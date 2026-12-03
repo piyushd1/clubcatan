@@ -179,3 +179,66 @@ export function devCardMessage(game, msg, myId) {
   }
   return head;
 }
+
+// ---------- Table rules (Phase 2.5) ----------------------------------------
+
+/**
+ * Official values for the table rules. Must match DEFAULT_SETTINGS in
+ * shared/gameLogic.js (client/test-ui-helpers.js checks this).
+ */
+export const DEFAULT_TABLE_SETTINGS = Object.freeze({
+  dice: 'random',
+  friendlyRobber: false,
+  hideBank: false,
+  victoryPoints: 10,
+  discardLimit: 7,
+  robberFreeRounds: 0,
+});
+
+export const VICTORY_POINT_RANGE = Object.freeze({ min: 8, max: 15 });
+
+/** Each rule's label and how its values read, in display order. */
+export const TABLE_RULES = Object.freeze([
+  { key: 'dice', label: 'Dice', options: [['random', 'Random'], ['balanced', 'Balanced']],
+    hint: 'Balanced deals rolls from a shuffled deck of all 36, so numbers come up as often as the odds say.' },
+  { key: 'friendlyRobber', label: 'Friendly robber', options: [[false, 'Off'], [true, 'On']],
+    hint: "The robber can't block a player with 2 points or fewer." },
+  { key: 'hideBank', label: 'Bank cards', options: [[false, 'Shown'], [true, 'Hidden']],
+    hint: 'Hidden keeps how many cards the bank holds a secret.' },
+  { key: 'victoryPoints', label: 'Points to win', options: null,
+    hint: '10 is the official target.' },
+  { key: 'discardLimit', label: 'Discard on a 7 above', options: [[7, '7 cards'], [9, '9 cards']],
+    hint: 'Players holding more than this give back half when a 7 is rolled.' },
+  { key: 'robberFreeRounds', label: 'Robber on a 7', options: [[0, 'From the start'], [2, 'After 2 rounds']],
+    hint: 'After 2 rounds: a 7 in the first two rounds does nothing.' },
+]);
+
+/** The table's rules with the official value for anything missing. */
+export function tableSettings(settings) {
+  return { ...DEFAULT_TABLE_SETTINGS, ...(settings ?? {}) };
+}
+
+/**
+ * Rows for the lobby card: { key, label, value, house } where `house` marks
+ * a rule that differs from the official game.
+ */
+export function settingsSummary(settings) {
+  const s = tableSettings(settings);
+  return TABLE_RULES.map(({ key, label, options }) => {
+    const value = options ? (options.find(([v]) => v === s[key])?.[1] ?? String(s[key])) : String(s[key]);
+    return { key, label, value, house: s[key] !== DEFAULT_TABLE_SETTINGS[key] };
+  });
+}
+
+/** "Official rules" or "3 house rules", for a collapsed rules button. */
+export function houseRuleCount(settings) {
+  const n = settingsSummary(settings).filter((r) => r.house).length;
+  return n === 0 ? 'Official rules' : `${n} house rule${n === 1 ? '' : 's'}`;
+}
+
+/** Only the rules that changed, for updateSettings. */
+export function settingsPatch(before, after) {
+  const a = tableSettings(before);
+  const b = tableSettings(after);
+  return Object.fromEntries(Object.keys(DEFAULT_TABLE_SETTINGS).filter((k) => a[k] !== b[k]).map((k) => [k, b[k]]));
+}

@@ -331,6 +331,242 @@ function testDevCardDetails() {
 }
 
 // ---------------------------------------------------------------------------
+// Phase 2.5 table settings
+// ---------------------------------------------------------------------------
+function testSettingsModel() {
+  section('PHASE 2.5 — TABLE SETTINGS');
+  const g = GameLogic.createGame('R', { id: 'A', name: 'Ada' }, false, false);
+  assert(JSON.stringify(g.settings) === JSON.stringify(GameLogic.DEFAULT_SETTINGS), 'a new game uses the official rules');
+  const h = GameLogic.createGame('R', { id: 'A', name: 'Ada' }, false, false, { dice: 'balanced', victoryPoints: 12 });
+  assert(h.settings.dice === 'balanced' && h.settings.victoryPoints === 12 && h.settings.discardLimit === 7, 'house rules on create, the rest official');
+  const bad = GameLogic.createGame('R', { id: 'A', name: 'Ada' }, false, false, { victoryPoints: 99 });
+  assert(bad.settings.victoryPoints === 10, 'invalid settings on create fall back to official');
+  GameLogic.addPlayer(h, { id: 'B', name: 'Bea' });
+
+  const before = JSON.stringify(h);
+  const guest = GameLogic.updateSettings(h, 'B', { hideBank: true });
+  assert(!guest.success && guest.error === 'Only the host can change the rules', 'only the host can change the rules');
+  const unknown = GameLogic.updateSettings(h, 'A', { turbo: true });
+  assert(!unknown.success && unknown.error === 'Unknown setting: turbo', 'unknown setting refused');
+  const range = GameLogic.updateSettings(h, 'A', { victoryPoints: 7 });
+  assert(!range.success, 'points to win below 8 refused');
+  assert(JSON.stringify(h) === before, 'refused changes leave the game untouched');
+  const ok = GameLogic.updateSettings(h, 'A', { hideBank: true, victoryPoints: 8 });
+  assert(ok.success && h.settings.hideBank && h.settings.victoryPoints === 8 && h.settings.dice === 'balanced', 'the host changes two rules; the others stay');
+
+  GameLogic.startGame(h);
+  const late = GameLogic.updateSettings(h, h.hostId, { hideBank: false });
+  assert(!late.success && late.error === 'The rules are fixed once the game starts', 'no changes after Start');
+  assert(GameLogic.getPlayerView(h, 'A').settings.victoryPoints === 8, 'views carry the settings');
+
+  const legacy = GameLogic.createGame('R', { id: 'A', name: 'Ada' }, false, false);
+  delete legacy.settings; // a game saved before Phase 2.5
+  assert(GameLogic.settingsOf(legacy).discardLimit === 7 && GameLogic.settingsOf(legacy).dice === 'random', 'older saved games read as official rules');
+}
+
+// ---------------------------------------------------------------------------
+// Points to win
+// ---------------------------------------------------------------------------
+function testPointsToWin() {
+  section('SETTING — POINTS TO WIN');
+  const at = (target, vp) => {
+    const game = mainGame();
+    game.settings = { ...GameLogic.DEFAULT_SETTINGS, victoryPoints: target };
+    game.players[0].victoryPoints = vp - 1;
+    game.players[0].resources = { brick: 0, lumber: 0, wool: 1, grain: 1, ore: 1 };
+    game.devCardDeck = ['victoryPoint'];
+    GameLogic.buyDevCard(game, game.players[0].id); // +1 hidden VP
+    return game;
+  };
+  assert(at(8, 8).phase === 'finished', '8-point table: 8 points wins');
+  assert(at(12, 10).phase === 'playing', '12-point table: 10 points is not a win');
+  assert(at(12, 11).phase === 'playing', '12-point table: 11 points is not a win');
+  assert(at(12, 12).phase === 'finished', '12-point table: 12 points wins');
+  assert(at(10, 10).phase === 'finished', 'official table: 10 points wins');
+}
+
+// ---------------------------------------------------------------------------
+// Discard limit and robber-free opening rounds
+// ---------------------------------------------------------------------------
+function testDiscardAndRestingRobber() {
+  section('SETTING — DISCARD LIMIT AND ROBBER-FREE OPENING');
+  const sevenWith = (settings, hand, turnNumber) => {
+    const game = mainGame();
+    game.settings = { ...GameLogic.DEFAULT_SETTINGS, ...settings };
+    if (turnNumber !== undefined) game.turnNumber = turnNumber;
+    game.players[1].resources = { brick: hand, lumber: 0, wool: 0, grain: 0, ore: 0 };
+    const r = rollUntil(game, 7);
+    return { game, r };
+  };
+  {
+    const { game } = sevenWith({}, 8);
+    assert(game.turnPhase === 'discard' && game.discardingPlayers[0]?.cardsToDiscard === 4, 'official: 8 cards on a 7 discards 4');
+  }
+  {
+    const { game } = sevenWith({ discardLimit: 9 }, 8);
+    assert(game.turnPhase === 'robber' && game.discardingPlayers.length === 0, 'limit 9: 8 cards are safe');
+  }
+  {
+    const { game } = sevenWith({ discardLimit: 9 }, 10);
+    assert(game.turnPhase === 'discard' && game.discardingPlayers[0]?.cardsToDiscard === 5, 'limit 9: 10 cards discards 5');
+  }
+  {
+    const { game, r } = sevenWith({ robberFreeRounds: 2 }, 10, 1);
+    assert(r.robberRested && game.turnPhase === 'main' && game.discardingPlayers.length === 0, 'opening round: a 7 has no discard and no robber');
+  }
+  {
+    const players = 3; // mainGame() seats three
+    const { game, r } = sevenWith({ robberFreeRounds: 2 }, 10, 2 * players);
+    assert(r.robberRested, 'the last turn of round 2 still rests the robber');
+    const later = sevenWith({ robberFreeRounds: 2 }, 10, 2 * players + 1);
+    assert(!later.r.robberRested && later.game.turnPhase === 'discard', 'round 3: a 7 works normally again');
+    void game;
+  }
+  {
+    const { r } = sevenWith({ robberFreeRounds: 2 }, 0, undefined);
+    assert(!r.robberRested, 'a game with no turn count (saved before this) is unaffected');
+  }
+  {
+    const game = mainGame();
+    game.turnNumber = 1;
+    GameLogic.endTurn(game, game.players[0].id);
+    assert(game.turnNumber === 2, 'End Turn counts turns');
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Balanced dice
+// ---------------------------------------------------------------------------
+function testBalancedDice() {
+  section('SETTING — BALANCED DICE');
+  const game = mainGame();
+  for (const k of Object.keys(game.hexes)) game.hexes[k].number = null; // rolls pay nothing
+  game.settings = { ...GameLogic.DEFAULT_SETTINGS, dice: 'balanced' };
+  const me = game.players[0].id;
+  const roll = () => {
+    game.turnPhase = 'roll';
+    game.hasRolledThisTurn = false;
+    game.discardingPlayers = [];
+    const r = GameLogic.rollDice(game, me);
+    return `${r.roll.die1}${r.roll.die2}`;
+  };
+  const first = roll();
+  assert(game.diceDeck.length === 35, 'the first roll draws from a fresh 36-roll deck');
+  const seen = new Set([first]);
+  let repeats = 0;
+  for (let i = 1; i < 36 - GameLogic.BALANCED_RESHUFFLE_AT; i++) {
+    const r = roll();
+    if (seen.has(r)) repeats++;
+    seen.add(r);
+  }
+  assert(repeats === 0 && seen.size === 31, '31 rolls before the reshuffle: no exact roll repeats');
+  assert(game.diceDeck.length === GameLogic.BALANCED_RESHUFFLE_AT, '5 rolls left in the deck');
+  roll();
+  assert(game.diceDeck.length === 35, 'with 5 left, the deck is reshuffled for the next roll');
+
+  // Over many decks, each total turns up at its true rate.
+  const totals = {};
+  for (let i = 0; i < 3100; i++) {
+    const r = roll();
+    const t = Number(r[0]) + Number(r[1]);
+    totals[t] = (totals[t] ?? 0) + 1;
+  }
+  assert(Math.abs(totals[7] / 3100 - 6 / 36) < 0.02, `7s at ${(100 * totals[7] / 3100).toFixed(1)}% (expected 16.7%)`);
+
+  const view = GameLogic.getPlayerView(game, me);
+  assert(!('diceDeck' in view), 'no view carries the dice deck');
+  const r2 = mainGame();
+  r2.turnPhase = 'roll';
+  GameLogic.rollDice(r2, r2.players[0].id);
+  assert(r2.diceDeck === undefined, 'random dice use no deck');
+}
+
+// ---------------------------------------------------------------------------
+// Friendly robber
+// ---------------------------------------------------------------------------
+function testFriendlyRobber() {
+  section('SETTING — FRIENDLY ROBBER');
+  const setup = (friendly) => {
+    const game = mainGame();
+    game.settings = { ...GameLogic.DEFAULT_SETTINGS, friendlyRobber: friendly };
+    game.turnPhase = 'robber';
+    const keys = Object.keys(game.hexes).filter((k) => k !== game.robber);
+    const [small, big] = keys;
+    const at = (k, dir, owner) => {
+      const { q, r } = game.hexes[k];
+      game.vertices[`v_${q}_${r}_${dir}`] = { building: 'settlement', owner };
+    };
+    at(small, 0, 1); // seat 1: 2 points, protected
+    at(big, 0, 2);   // seat 2: 3 points, fair game
+    game.players[1].victoryPoints = 2;
+    game.players[2].victoryPoints = 3;
+    game.players[1].resources.ore = 1;
+    game.players[2].resources.ore = 1;
+    return { game, small, big, me: game.players[0].id };
+  };
+  {
+    const { game, small, big, me } = setup(true);
+    const blocked = GameLogic.robberBlockedHexes(game);
+    assert(blocked.includes(small) && !blocked.includes(big), "hexes next to a 2-point player are blocked; a 3-point player's are not");
+    assert(GameLogic.getPlayerView(game, me).robberBlocked.includes(small), 'the view lists blocked hexes for the board highlights');
+    const before = JSON.stringify(game);
+    const r = GameLogic.moveRobber(game, me, small, game.players[1].id);
+    assert(!r.success && r.error === `Friendly robber: ${game.players[1].name} has 2 points or fewer`, `blocked hex refused (${r.error})`);
+    assert(JSON.stringify(game) === before, 'the refusal changed nothing');
+    const ok = GameLogic.moveRobber(game, me, big, game.players[2].id);
+    assert(ok.success, "the 3-point player's hex is allowed");
+  }
+  {
+    // The mover's own low score never shields a hex from themselves.
+    const game = mainGame();
+    game.settings = { ...GameLogic.DEFAULT_SETTINGS, friendlyRobber: true };
+    const mine = Object.keys(game.hexes).find((k) => k !== game.robber);
+    const { q, r } = game.hexes[mine];
+    game.vertices[`v_${q}_${r}_0`] = { building: 'settlement', owner: 0 };
+    game.players[0].victoryPoints = 1;
+    assert(!GameLogic.robberBlockedHexes(game).includes(mine), "the mover's own 1-point settlement doesn't block its hex for them");
+  }
+  {
+    // Everyone is small early on: if every hex is blocked, nothing is.
+    const game = mainGame();
+    game.settings = { ...GameLogic.DEFAULT_SETTINGS, friendlyRobber: true };
+    for (const k of Object.keys(game.hexes)) {
+      const { q, r } = game.hexes[k];
+      game.vertices[`v_${q}_${r}_0`] = { building: 'settlement', owner: 1 };
+      game.vertices[`v_${q}_${r}_3`] = { building: 'settlement', owner: 1 };
+    }
+    game.players[1].victoryPoints = 2;
+    assert(GameLogic.robberBlockedHexes(game).length === 0, 'when every hex would be blocked, none is');
+  }
+  {
+    const { game, small, me } = setup(false);
+    assert(GameLogic.robberBlockedHexes(game).length === 0, 'rule off: nothing blocked');
+    assert(GameLogic.moveRobber(game, me, small, game.players[1].id).success, 'rule off: the small player can be robbed');
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Hidden bank
+// ---------------------------------------------------------------------------
+function testHiddenBank() {
+  section('SETTING — HIDE BANK CARDS');
+  const game = mainGame();
+  const me = game.players[0].id;
+  assert('bank' in GameLogic.getPlayerView(game, me), 'official: views carry the bank counts');
+  game.settings = { ...GameLogic.DEFAULT_SETTINGS, hideBank: true };
+  const view = GameLogic.getPlayerView(game, me);
+  assert(!('bank' in view), 'hidden: no view carries the bank counts');
+  assert(!('bank' in GameLogic.getPlayerView(game, '__spectator__')), 'hidden for spectators too');
+  game.players[1].resources.ore = 19;
+  const ratio = GameLogic.getTradeRatio(game, 0, 'brick');
+  game.players[0].resources.brick = ratio;
+  const r = GameLogic.bankTrade(game, me, 'brick', ratio, 'ore');
+  assert(!r.success && r.error === 'The bank has no ore left', 'an empty resource is still refused when asked for');
+  game.phase = 'finished';
+  assert('bank' in GameLogic.getPlayerView(game, me), 'after the game everything is shown');
+}
+
+// ---------------------------------------------------------------------------
 // Run
 // ---------------------------------------------------------------------------
 try {
@@ -341,6 +577,12 @@ try {
   testExtendedComponents();
   testFixedColours();
   testDevCardDetails();
+  testSettingsModel();
+  testPointsToWin();
+  testDiscardAndRestingRobber();
+  testBalancedDice();
+  testFriendlyRobber();
+  testHiddenBank();
 } catch (err) {
   console.log(`${C.red}\nTest error: ${err.stack}${C.reset}`);
   failed++;

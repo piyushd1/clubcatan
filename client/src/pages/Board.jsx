@@ -96,13 +96,15 @@ export function Board({ roomCode, playerId, client, onLeave, spectator = false, 
   // pending build that hid the Roll button (F40/U01).
   const canPlaceNow = isMyTurn && (phase === 'setup' || (phase === 'playing' && turnPhase === 'main'));
 
-  // Robber mode: every hex except the robber's is a target, so show them.
+  // Robber mode: outline every hex the robber may go to. With the friendly
+  // robber, hexes next to players with 2 points or fewer are left out.
   const robberHighlights = useMemo(() => {
     if (!isRobberTurn || !game?.hexes) return undefined;
+    const blocked = new Set(game.robberBlocked ?? []);
     const hexes = {};
-    for (const k of Object.keys(game.hexes)) if (k !== game.robber) hexes[k] = true;
+    for (const k of Object.keys(game.hexes)) if (k !== game.robber && !blocked.has(k)) hexes[k] = true;
     return { hexes };
-  }, [isRobberTurn, game?.hexes, game?.robber]);
+  }, [isRobberTurn, game?.hexes, game?.robber, game?.robberBlocked]);
 
   // The board opens at the top. The scroll position used to carry over from
   // the lobby, hiding the top row of hexes under the header (U27).
@@ -164,6 +166,10 @@ export function Board({ roomCode, playerId, client, onLeave, spectator = false, 
       if (!isRobberTurn || !client) return;
       if (hexKey === game?.robber) {
         pushNotification('Must move the robber to a different hex.');
+        return;
+      }
+      if (game?.robberBlocked?.includes(hexKey)) {
+        pushNotification('Friendly robber: that hex touches a player with 2 points or fewer.');
         return;
       }
       try {
@@ -412,6 +418,7 @@ export function Board({ roomCode, playerId, client, onLeave, spectator = false, 
           locked={locked}
           busy={inFlight}
           onReset={resetPending}
+          discardLimit={game?.settings?.discardLimit ?? 7}
         />
       </section>
 
@@ -557,6 +564,7 @@ function TurnCard({
   onReset,
   locked = false,
   busy = false,
+  discardLimit = 7,
 }) {
   const phaseLabel =
     phase === 'setup' ? 'Preparing for Settlement' :
@@ -587,7 +595,7 @@ function TurnCard({
     else if (pendingSetup?.edge) status = 'Tap a vertex for your settlement';
     else status = 'Tap a vertex and an edge — then Confirm';
   }
-  else if (turnPhase === 'discard') status = 'Rolled a 7 — everyone with >7 cards must discard';
+  else if (turnPhase === 'discard') status = `Rolled a 7 — everyone with more than ${discardLimit} cards must discard`;
   else if (turnPhase === 'robber') status = 'Move the robber: tap a hex';
   else if (pendingBuild) {
     const label = pendingBuild.kind === 'road' ? 'road' : pendingBuild.kind === 'city' ? 'city' : 'settlement';
@@ -1629,7 +1637,7 @@ function ResourcePickerModal({ title, body, onPick, onCancel }) {
 function StatusPanel({ game, me, playerId, currentIndex, onClose }) {
   const players = game?.players ?? [];
   const winner = findWinner(players, game?.winner);
-  const victoryTarget = game?.victoryPointsToWin ?? 10;
+  const victoryTarget = game?.settings?.victoryPoints ?? 10;
 
   // Public VP is authoritative during the game. Hidden VP dev cards only
   // flip public once the game ends — getPlayerView masks them for others.

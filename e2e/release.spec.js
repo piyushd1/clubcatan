@@ -17,6 +17,6 @@ test('the home screen footer shows the version and commit, linked to the release
 
 test('the lobby settings card has no Special Building row', async ({ page, app }) => {
   await app.createGame();
-  await expect(page.getByText('Victory points')).toBeVisible();
+  await expect(page.getByText('Points to win')).toBeVisible();
   await expect(page.getByText('Special build')).toHaveCount(0);
 });

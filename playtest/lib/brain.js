@@ -166,7 +166,9 @@ export class Brain {
 
   chooseRobberHex(view) {
     const myIdx = view.myIndex;
-    const candidates = Object.keys(view.hexes).filter((h) => h !== view.robber);
+    // Friendly robber: skip hexes the server would refuse.
+    const blocked = new Set(view.robberBlocked ?? []);
+    const candidates = Object.keys(view.hexes).filter((h) => h !== view.robber && !blocked.has(h));
     const score = (hKey) => {
       const hex = view.hexes[hKey];
       const owners = GL.getPlayersOnHex(view, hKey, null);

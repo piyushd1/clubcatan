@@ -15,7 +15,13 @@ import {
   colorSeat,
   turnOrderMessage,
   devCardMessage,
+  DEFAULT_TABLE_SETTINGS,
+  settingsSummary,
+  houseRuleCount,
+  settingsPatch,
+  tableSettings,
 } from './src/lib/game-ui.js';
+import { DEFAULT_SETTINGS, settingsError } from '../shared/gameLogic.js';
 import { describeEntryError, isRoomTaken, OFFLINE_HINT } from './src/lib/entry-errors.js';
 
 let passed = 0;
@@ -128,6 +134,19 @@ assert(devCardMessage(dg, { cardType: 'yearOfPlenty', playerId: 'cora', resource
 assert(devCardMessage(dg, { cardType: 'roadBuilding', playerId: 'dax', freeRoads: 2 }, 'me') === 'Dax played Road Building: 2 free roads', 'Road Building');
 assert(devCardMessage(dg, { cardType: 'victoryPoint', playerId: 'dax' }, 'me') === null, 'VP cards are never announced');
 assert(devCardMessage(null, { cardType: 'knight', playerId: 'x' }, 'me') === 'Someone played a Knight', 'unknown player tolerated');
+
+console.log('\ntable settings helpers (Phase 2.5)');
+assert(JSON.stringify(DEFAULT_TABLE_SETTINGS) === JSON.stringify(DEFAULT_SETTINGS), 'client defaults match the engine');
+const official = settingsSummary(undefined);
+assert(official.length === 6 && official.every((r) => !r.house), 'six rules, all official by default');
+assert(official.find((r) => r.key === 'dice').value === 'Random' && official.find((r) => r.key === 'victoryPoints').value === '10', 'official values read plainly');
+const house = settingsSummary({ dice: 'balanced', victoryPoints: 12, hideBank: true });
+assert(house.find((r) => r.key === 'dice').value === 'Balanced' && house.find((r) => r.key === 'dice').house, 'balanced dice marked as a house rule');
+assert(house.find((r) => r.key === 'victoryPoints').value === '12' && house.find((r) => r.key === 'hideBank').value === 'Hidden', 'points and bank read plainly');
+assert(houseRuleCount(undefined) === 'Official rules' && houseRuleCount({ dice: 'balanced' }) === '1 house rule' && houseRuleCount({ dice: 'balanced', hideBank: true }) === '2 house rules', 'house rule count');
+assert(JSON.stringify(settingsPatch({ dice: 'random' }, { ...DEFAULT_TABLE_SETTINGS, hideBank: true })) === '{"hideBank":true}', 'patch holds only what changed');
+assert(Object.keys(settingsPatch(undefined, undefined)).length === 0, 'no change: empty patch');
+assert(settingsError(tableSettings({ discardLimit: 9 })) === null, 'every value the client can produce passes the engine check');
 
 console.log(`\n${passed} passed, ${failed} failed\n`);
 process.exit(failed ? 1 : 0);

@@ -44,6 +44,7 @@ export async function runGame(cfg) {
     players, // [{ name, strategy, seed }]
     isExtended = false,
     enableSpecialBuild = true,
+    settings = undefined, // table rules (Phase 2.5); official when omitted
     maxActions = 6000,
     maxStallStreak = 40,
     gameDeadlineMs = 240_000,
@@ -57,7 +58,7 @@ export async function runGame(cfg) {
   const transcript = [];
   const stats = {
     room,
-    config: { players: players.map((p) => `${p.name}:${p.strategy}`), isExtended, enableSpecialBuild },
+    config: { players: players.map((p) => `${p.name}:${p.strategy}`), isExtended, enableSpecialBuild, ...(settings ? { settings } : {}) },
     actions: 0,
     rejections: 0,
     turns: 0,
@@ -109,6 +110,7 @@ export async function runGame(cfg) {
       playerName: host.spec.name,
       isExtended,
       enableSpecialBuild,
+      ...(settings ? { settings } : {}),
     });
     if (!created.ok) throw new Error(`createGame failed: ${created.error}`);
     host.playerId = created.result.playerId;

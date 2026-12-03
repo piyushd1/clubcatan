@@ -294,6 +294,7 @@ async function runTests() {
   }
 
   assert(game.phase === 'playing', 'Game phase changed to "playing"');
+  assert(game.turnNumber === 1, 'the first main-game turn is turn 1 (robber-free opening rounds count from here)');
   assert(game.turnPhase === 'roll', 'Turn phase is "roll"');
 
   // ═══════════════════════════════════════════════════════════════════════

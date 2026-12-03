@@ -97,6 +97,8 @@ export function checkInvariants(view) {
 
     // Privacy: the per-seat reconnect secret must never appear in any view.
     if ('secret' in p) bad('privacy-secret', `${p.name} view carries a seat secret`);
+    // Privacy: the balanced-dice deck would reveal the coming rolls.
+    if (idx === 0 && 'diceDeck' in view) bad('privacy-dice-deck', 'a view carries the balanced-dice deck');
     // Privacy: other players' hands must be masked to counts during play.
     if (!isOver && !isSelf) {
       if (typeof p.resources !== 'number') bad('privacy-resources', `${p.name} resources leaked`);
@@ -184,11 +186,12 @@ export function checkInvariants(view) {
     }
   }
 
-  // A declared winner must actually have 10+ VP (all revealed at game end).
+  // A declared winner must actually have the target VP (all revealed at game end).
+  const target = view.settings?.victoryPoints ?? 10;
   if (isOver && view.winner) {
     const w = view.players.find((p) => p.id === view.winner);
     if (!w) bad('winner-unknown', `winner=${view.winner}`);
-    else if (w.victoryPoints < 10) bad('winner-below-10', `${w.name} vp=${w.victoryPoints}`);
+    else if (w.victoryPoints < target) bad('winner-below-target', `${w.name} vp=${w.victoryPoints} target=${target}`);
   }
 
   return v;

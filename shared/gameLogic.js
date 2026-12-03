@@ -176,6 +176,61 @@ function isCurrentPlayer(game, playerId) {
 }
 
 // ============================================================================
+// TABLE SETTINGS (Phase 2.5)
+// ============================================================================
+//
+// Colonist-style options. The official rule is the default for each, chosen
+// on the Create screen and changeable by the host until the game starts.
+
+/** Official values. A game saved before settings existed plays by these. */
+export const DEFAULT_SETTINGS = Object.freeze({
+  dice: 'random',          // 'random' | 'balanced' (a shuffled deck of the 36 rolls)
+  friendlyRobber: false,   // no robber next to players with 2 points or fewer
+  hideBank: false,         // hide how many cards the bank holds
+  victoryPoints: 10,       // points to win
+  discardLimit: 7,         // a 7 makes players holding more than this discard half
+  robberFreeRounds: 0,     // opening rounds in which a 7 doesn't move the robber
+});
+
+/** What each setting accepts. Shared by the engine and party/validate.js. */
+export const SETTING_RULES = Object.freeze({
+  dice: (v) => v === 'random' || v === 'balanced',
+  friendlyRobber: (v) => typeof v === 'boolean',
+  hideBank: (v) => typeof v === 'boolean',
+  victoryPoints: (v) => Number.isInteger(v) && v >= 8 && v <= 15,
+  discardLimit: (v) => v === 7 || v === 9,
+  robberFreeRounds: (v) => v === 0 || v === 2,
+});
+
+/**
+ * Check a settings object (a full set or a partial change). Returns an error
+ * string, or null when every key is known and every value allowed.
+ */
+export function settingsError(patch) {
+  if (!patch || typeof patch !== 'object' || Array.isArray(patch)) return 'Invalid settings';
+  for (const [key, value] of Object.entries(patch)) {
+    if (!Object.hasOwn(SETTING_RULES, key)) return `Unknown setting: ${key}`;
+    if (!SETTING_RULES[key](value)) return `Invalid value for ${key}`;
+  }
+  return null;
+}
+
+/** The game's settings with defaults filled in (for games saved before Phase 2.5). */
+export function settingsOf(game) {
+  return { ...DEFAULT_SETTINGS, ...(game?.settings ?? {}) };
+}
+
+/** Host changes the table rules in the lobby. Only known keys, only before Start. */
+export function updateSettings(game, playerId, patch) {
+  if (game.phase !== 'waiting') return { success: false, error: 'The rules are fixed once the game starts' };
+  if (game.hostId !== playerId) return { success: false, error: 'Only the host can change the rules' };
+  const bad = settingsError(patch);
+  if (bad) return { success: false, error: bad };
+  game.settings = { ...settingsOf(game), ...patch };
+  return { success: true, settings: game.settings };
+}
+
+// ============================================================================
 // BOARD LAYOUT CONFIGURATION
 // ============================================================================
 
@@ -879,9 +934,10 @@ function layOutBoard(positions, terrainDist, tokens) {
  * @param hostPlayer - Player object {id, name} for the host
  * @param isExtended - Whether to use 5-6 player expansion board
  * @param enableSpecialBuild - Whether to enable special building phase (5-6 player rule)
+ * @param settings - Table rules (see DEFAULT_SETTINGS); missing keys take the official value
  * @returns Complete game state object
  */
-export function createGame(gameId, hostPlayer, isExtended = false, enableSpecialBuild = true) {
+export function createGame(gameId, hostPlayer, isExtended = false, enableSpecialBuild = true, settings = {}) {
   // Select board configuration based on game mode
   const HEX_POSITIONS = isExtended ? HEX_POSITIONS_EXTENDED : HEX_POSITIONS_STANDARD;
   const TERRAIN_DISTRIBUTION = isExtended ? TERRAIN_DISTRIBUTION_EXTENDED : TERRAIN_DISTRIBUTION_STANDARD;
@@ -931,6 +987,8 @@ export function createGame(gameId, hostPlayer, isExtended = false, enableSpecial
     isExtended, // 5-6 player extension flag
     maxPlayers: MAX_PLAYERS,
     enableSpecialBuild, // Whether special building phase is enabled (optional rule)
+    // Table rules; callers validate first (settingsError), bad keys are dropped here.
+    settings: { ...DEFAULT_SETTINGS, ...(settingsError(settings) ? {} : settings) },
     specialBuildingPhase: false, // True during special building phase
     specialBuildIndex: 0, // Which player is currently in special build phase
     ports, // Port locations and types
@@ -1105,7 +1163,9 @@ export function shuffleBoard(game) {
 
 /** 
  * Roll dice at the start of a turn
- * - Rolling 7 triggers discard phase (if anyone has >7 cards) then robber movement
+ * - Rolling 7 triggers discard phase (anyone over the discard limit, 7 by
+ *   default) then robber movement; in robber-free opening rounds a 7 does
+ *   neither
  * - Other numbers distribute resources to players with adjacent buildings
  */
 export function rollDice(game, playerId) {
@@ -1125,19 +1185,28 @@ export function rollDice(game, playerId) {
     return { success: false, error: 'Cannot roll now' };
   }
   
-  const die1 = Math.floor(secureRandom() * 6) + 1;
-  const die2 = Math.floor(secureRandom() * 6) + 1;
+  const rules = settingsOf(game);
+  const [die1, die2] = rules.dice === 'balanced'
+    ? drawBalancedRoll(game)
+    : [Math.floor(secureRandom() * 6) + 1, Math.floor(secureRandom() * 6) + 1];
   const total = die1 + die2;
   
   game.diceRoll = { die1, die2, total };
   game.hasRolledThisTurn = true;
   
+  if (total === 7 && rules.robberFreeRounds > 0 &&
+      Number.isInteger(game.turnNumber) && game.turnNumber <= rules.robberFreeRounds * game.players.length) {
+    // House rule: in the opening rounds a 7 pays nothing and the robber rests.
+    game.turnPhase = 'main';
+    return { success: true, roll: game.diceRoll, resourceGains: null, robberRested: true };
+  }
+  
   if (total === 7) {
-    // Check if any player has more than 7 cards
+    // Anyone holding more than the discard limit (7 official, 9 house rule) discards half
     const playersToDiscard = [];
     game.players.forEach((p, idx) => {
       const totalCards = Object.values(p.resources).reduce((a, b) => a + b, 0);
-      if (totalCards > 7) {
+      if (totalCards > rules.discardLimit) {
         playersToDiscard.push({
           playerIndex: idx,
           cardsToDiscard: Math.floor(totalCards / 2)
@@ -1158,6 +1227,24 @@ export function rollDice(game, playerId) {
     game.turnPhase = 'main';
     return { success: true, roll: game.diceRoll, resourceGains: gains, shortages };
   }
+}
+
+/** Every way two dice can land: 36 rolls, each 1/36 of the time. */
+const ALL_DICE_ROLLS = Array.from({ length: 36 }, (_, i) => [Math.floor(i / 6) + 1, (i % 6) + 1]);
+/** Reshuffle when this many rolls are left, so the last few aren't predictable. */
+export const BALANCED_RESHUFFLE_AT = 5;
+
+/**
+ * Balanced dice (house rule, like Catan's Event Cards variant): rolls come
+ * from a shuffled deck of the 36 combinations, reshuffled when 5 remain, so
+ * over each deck every number shows up as often as the odds say. The deck
+ * is server-only; getPlayerView leaves it out so nobody can count it.
+ */
+function drawBalancedRoll(game) {
+  if (!Array.isArray(game.diceDeck) || game.diceDeck.length <= BALANCED_RESHUFFLE_AT) {
+    game.diceDeck = shuffle(ALL_DICE_ROLLS.map((r) => [...r]));
+  }
+  return game.diceDeck.pop();
 }
 
 /** 
@@ -1230,7 +1317,7 @@ function distributeResources(game, roll) {
 
 /** 
  * Discard cards when a 7 is rolled
- * Players with more than 7 cards must discard half (rounded down)
+ * Players over the discard limit (7 official) must discard half (rounded down)
  */
 export function discardCards(game, playerId, resources) {
   const inactive = assertActive(game);
@@ -1283,6 +1370,24 @@ export function discardCards(game, playerId, resources) {
   return { success: true };
 }
 
+/** With the friendly robber, players at or below this many visible points are protected. */
+export const FRIENDLY_ROBBER_POINTS = 2;
+
+/**
+ * Hexes the robber can't go to under the friendly-robber house rule (as on
+ * colonist): any hex touching a settlement or city of another player with 2
+ * or fewer visible points. If that would leave nowhere to go, nothing is
+ * blocked. Empty when the rule is off.
+ */
+export function robberBlockedHexes(game, moverIndex = game.currentPlayerIndex) {
+  if (!settingsOf(game).friendlyRobber) return [];
+  const blocked = Object.keys(game.hexes).filter((k) =>
+    getPlayersOnHex(game, k, moverIndex).some((i) => (game.players[i]?.victoryPoints ?? 0) <= FRIENDLY_ROBBER_POINTS)
+  );
+  const open = Object.keys(game.hexes).some((k) => k !== game.robber && !blocked.includes(k));
+  return open ? blocked : [];
+}
+
 /** 
  * Move the robber to a new hex and optionally steal from a player
  * 
@@ -1310,6 +1415,13 @@ export function moveRobber(game, playerId, hexKey, stealFromPlayerId) {
   
   if (hexKey === game.robber) {
     return { success: false, error: 'Must move robber to a different hex' };
+  }
+  
+  if (robberBlockedHexes(game).includes(hexKey)) {
+    const shielded = getPlayersOnHex(game, hexKey, game.currentPlayerIndex)
+      .filter((i) => (game.players[i].victoryPoints ?? 0) <= FRIENDLY_ROBBER_POINTS)
+      .map((i) => game.players[i].name);
+    return { success: false, error: `Friendly robber: ${shielded.join(' and ')} ${shielded.length === 1 ? 'has' : 'have'} ${FRIENDLY_ROBBER_POINTS} points or fewer` };
   }
   
   // Validate the steal target BEFORE moving the robber so a bad target leaves
@@ -2178,6 +2290,7 @@ export function endTurn(game, playerId) {
   game.currentPlayerIndex = (game.currentPlayerIndex + 1) % game.players.length;
   game.turnPhase = 'roll';
   game.diceRoll = null;
+  if (Number.isInteger(game.turnNumber)) game.turnNumber++;
   // Points they gained during others' turns count now (F07).
   checkWinner(game);
   
@@ -2213,6 +2326,7 @@ export function endSpecialBuild(game, playerId) {
     game.specialBuildIndex = 0;
     game.currentPlayerIndex = (currentTurnPlayer + 1) % game.players.length;
     game.turnPhase = 'roll';
+    if (Number.isInteger(game.turnNumber)) game.turnNumber++;
     game.diceRoll = null;
     game.hasRolledThisTurn = false;
     // Cards bought in Special Building slots are playable on the buyers'
@@ -2301,6 +2415,7 @@ function advanceSetupInternal(game) {
       // Setup complete
       game.phase = 'playing';
       game.turnPhase = 'roll';
+      game.turnNumber = 1; // main-game turns, for the robber-free opening rounds
     }
   }
   
@@ -2591,7 +2706,8 @@ function updateLargestArmy(game) {
 // ============================================================================
 
 /** 
- * Check whether the player whose turn it is has won (10+ victory points).
+ * Check whether the player whose turn it is has won (10 victory points, or
+ * the table's points-to-win setting).
  *
  * Official rule: you can only win on your own turn. Points gained during
  * someone else's turn (a Special Building purchase, a recount that hands you
@@ -2606,7 +2722,7 @@ function checkWinner(game) {
   if (!player) return;
   // Total VP = visible VP + hidden VP from dev cards
   const totalVP = player.victoryPoints + (player.hiddenVictoryPoints || 0);
-  if (totalVP < 10) return;
+  if (totalVP < settingsOf(game).victoryPoints) return;
   game.phase = 'finished';
   game.winner = player.id;
   // Reveal ALL players' hidden VPs when game ends (so everyone can see final scores)
@@ -2645,16 +2761,24 @@ export function getPlayerView(game, playerId) {
   // After game ends, all information is public
   const isGameOver = game.phase === 'finished';
   
-  return {
-    ...game,
+  // The balanced-dice deck stays on the server: knowing it would tell you
+  // the coming rolls.
+  const { diceDeck: _diceDeck, ...shared } = game;
+  
+  const view = {
+    ...shared,
     players: game.players.map((p, idx) => publicPlayer(p, isGameOver || idx === playerIndex)),
     devCardDeck: game.devCardDeck.length,
     myIndex: playerIndex,
     myPorts: getPlayerPorts(game, playerIndex),
     tradeRatios,
     bank: bankCounts(game),
+    robberBlocked: robberBlockedHexes(game),
     hasRolledThisTurn: game.hasRolledThisTurn
   };
+  // House rule: hide how many cards the bank holds (until the game ends).
+  if (settingsOf(game).hideBank && !isGameOver) delete view.bank;
+  return view;
 }
 
 /**

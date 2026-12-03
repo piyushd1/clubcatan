@@ -1,8 +1,10 @@
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { useGameStore } from '../stores/gameStore';
+import { TableRules } from '../components/settings/TableRules';
 import { Button, Card, FactionStripe, PlayerAvatar } from '../components/ui';
 import { Icons } from '../components/ui/icons';
-import { colorSeat, factionForSeat, unofficialNote } from '../lib/game-ui';
+import { colorSeat, factionForSeat, settingsPatch, settingsSummary, tableSettings, unofficialNote } from '../lib/game-ui';
 
 /**
  * In-room, pre-start screen. Matches the "Multiplayer Lobby Var 1" mock at a
@@ -12,7 +14,7 @@ import { colorSeat, factionForSeat, unofficialNote } from '../lib/game-ui';
  * The server controls who is in the room; we just render state + expose
  * actions. Host gets the "Start" button; everyone else gets "Waiting…"
  */
-export function Lobby({ roomCode, playerId, onStart, onLeave, onCopy, busy }) {
+export function Lobby({ roomCode, playerId, onStart, onLeave, onCopy, onUpdateSettings, busy }) {
   const game = useGameStore((s) => s.game);
   const players = game?.players ?? [];
   // hostId is stable; seat 0 is only the host until someone leaves the lobby.
@@ -22,6 +24,8 @@ export function Lobby({ roomCode, playerId, onStart, onLeave, onCopy, busy }) {
   const isExtended = game?.isExtended ?? false;
   const maxPlayers = isExtended ? 6 : 4;
   const canStart = isHost && players.length >= 2 && !busy;
+  const rules = settingsSummary(game?.settings);
+  const [editing, setEditing] = useState(false);
   // Allowed, but labelled (F17): 2 players, or the big board with 2-4.
   const unofficial = players.length >= 2 ? unofficialNote({ isExtended, playerCount: players.length }) : null;
 
@@ -65,8 +69,15 @@ export function Lobby({ roomCode, playerId, onStart, onLeave, onCopy, busy }) {
           <h2 className="mb-3 text-base font-bold text-on-surface">Expedition Charter</h2>
           <ul className="flex flex-col gap-2 text-sm">
             <SettingRow label="Map" value={isExtended ? '5-6 player extended' : 'Classic 3-4'} />
-            <SettingRow label="Victory points" value={game?.victoryPointsToWin ?? 10} />
+            {rules.map((r) => (
+              <SettingRow key={r.key} label={r.label} value={r.value} house={r.house} />
+            ))}
           </ul>
+          {isHost && onUpdateSettings ? (
+            <Button variant="secondary" className="mt-3 w-full" onClick={() => setEditing(true)} disabled={busy}>
+              Change rules
+            </Button>
+          ) : null}
           {unofficial ? (
             <p role="note" data-testid="unofficial-note" className="mt-3 rounded-md bg-surface-container px-3 py-2 text-sm text-on-surface-variant">
               {unofficial}
@@ -119,16 +130,57 @@ export function Lobby({ roomCode, playerId, onStart, onLeave, onCopy, busy }) {
           )}
         </div>
       </div>
+      {editing ? (
+        <RulesSheet current={game?.settings} onSave={onUpdateSettings} onClose={() => setEditing(false)} />
+      ) : null}
     </main>
   );
 }
 
-function SettingRow({ label, value }) {
+function SettingRow({ label, value, house = false }) {
   return (
-    <li className="flex items-center justify-between">
+    <li className="flex items-center justify-between gap-3" data-setting={label}>
       <span className="text-xs font-bold uppercase tracking-wider text-on-surface/60">{label}</span>
-      <span className="text-sm font-semibold text-on-surface">{value}</span>
+      <span className="flex items-center gap-2 text-sm font-semibold text-on-surface">
+        {house ? (
+          <span className="rounded-full bg-secondary/15 px-2 py-0.5 text-[10px] font-extrabold uppercase tracking-wider text-secondary">
+            House rule
+          </span>
+        ) : null}
+        {value}
+      </span>
     </li>
+  );
+}
+
+/** Host's sheet for changing the table rules before Start (Phase 2.5). */
+function RulesSheet({ current, onSave, onClose }) {
+  const [draft, setDraft] = useState(() => tableSettings(current));
+  const [saving, setSaving] = useState(false);
+  const save = async () => {
+    setSaving(true);
+    const ok = await onSave(settingsPatch(current, draft));
+    setSaving(false);
+    if (ok) onClose();
+  };
+  return createPortal(
+    <div className="fixed inset-0 z-50 flex items-end justify-center bg-on-surface/50 px-4 pb-[max(16px,env(safe-area-inset-bottom))] sm:items-center" onClick={onClose}>
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="rules-title"
+        className="flex max-h-[calc(100dvh-32px)] w-full max-w-md flex-col gap-4 overflow-y-auto rounded-xl bg-surface-low p-5 shadow-ambient"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <h2 id="rules-title" className="text-xl font-bold text-on-surface">Table rules</h2>
+        <TableRules value={draft} onChange={setDraft} disabled={saving} />
+        <div className="flex justify-end gap-2">
+          <Button variant="tertiary" onClick={onClose} disabled={saving}>Cancel</Button>
+          <Button onClick={save} disabled={saving}>{saving ? 'Saving…' : 'Save rules'}</Button>
+        </div>
+      </div>
+    </div>,
+    document.body
   );
 }
 

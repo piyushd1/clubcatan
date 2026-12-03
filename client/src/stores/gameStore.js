@@ -71,6 +71,16 @@ export const useGameStore = create((set, get) => ({
       if (text) get().pushNotification(text);
       return;
     }
+    if (msg.type === 'settingsChanged') {
+      // The host already sees their change; tell everyone else.
+      const g = get().game;
+      if (g && g.hostId !== g.players?.[g.myIndex]?.id) get().pushNotification(`${msg.by} changed the table rules`);
+      return;
+    }
+    if (msg.type === 'robberRested') {
+      get().pushNotification('A 7 in the opening rounds: no discards and the robber stays put.');
+      return;
+    }
     if (msg.type === 'bankShortage') {
       const text = bankShortageMessage(msg);
       if (text) get().pushNotification(text);
