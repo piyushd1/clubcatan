@@ -546,6 +546,27 @@ function testFriendlyRobber() {
 }
 
 // ---------------------------------------------------------------------------
+// Hidden bank
+// ---------------------------------------------------------------------------
+function testHiddenBank() {
+  section('SETTING — HIDE BANK CARDS');
+  const game = mainGame();
+  const me = game.players[0].id;
+  assert('bank' in GameLogic.getPlayerView(game, me), 'official: views carry the bank counts');
+  game.settings = { ...GameLogic.DEFAULT_SETTINGS, hideBank: true };
+  const view = GameLogic.getPlayerView(game, me);
+  assert(!('bank' in view), 'hidden: no view carries the bank counts');
+  assert(!('bank' in GameLogic.getPlayerView(game, '__spectator__')), 'hidden for spectators too');
+  game.players[1].resources.ore = 19;
+  const ratio = GameLogic.getTradeRatio(game, 0, 'brick');
+  game.players[0].resources.brick = ratio;
+  const r = GameLogic.bankTrade(game, me, 'brick', ratio, 'ore');
+  assert(!r.success && r.error === 'The bank has no ore left', 'an empty resource is still refused when asked for');
+  game.phase = 'finished';
+  assert('bank' in GameLogic.getPlayerView(game, me), 'after the game everything is shown');
+}
+
+// ---------------------------------------------------------------------------
 // Run
 // ---------------------------------------------------------------------------
 try {
@@ -561,6 +582,7 @@ try {
   testDiscardAndRestingRobber();
   testBalancedDice();
   testFriendlyRobber();
+  testHiddenBank();
 } catch (err) {
   console.log(`${C.red}\nTest error: ${err.stack}${C.reset}`);
   failed++;

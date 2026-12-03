@@ -2765,7 +2765,7 @@ export function getPlayerView(game, playerId) {
   // the coming rolls.
   const { diceDeck: _diceDeck, ...shared } = game;
   
-  return {
+  const view = {
     ...shared,
     players: game.players.map((p, idx) => publicPlayer(p, isGameOver || idx === playerIndex)),
     devCardDeck: game.devCardDeck.length,
@@ -2776,6 +2776,9 @@ export function getPlayerView(game, playerId) {
     robberBlocked: robberBlockedHexes(game),
     hasRolledThisTurn: game.hasRolledThisTurn
   };
+  // House rule: hide how many cards the bank holds (until the game ends).
+  if (settingsOf(game).hideBank && !isGameOver) delete view.bank;
+  return view;
 }
 
 /**
