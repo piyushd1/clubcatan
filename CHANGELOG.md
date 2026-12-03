@@ -6,6 +6,19 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions: [Sem
 
 ## [Unreleased]
 
+## [1.2.0] - 2026-12-03
+
+Phase 2.5: table rules. Phone checklist: [docs/verification/2026-12-phase-2-5.md](https://github.com/piyushd1/clubcatan/blob/main/docs/verification/2026-12-phase-2-5.md).
+
+### Added
+- Table rules on the Create screen, each with the official value preselected: dice (random or balanced), friendly robber, hidden bank cards, points to win (8-15), discard limit (7 or 9 cards) and a robber that rests during the first 2 rounds.
+- The lobby lists the rules and marks house rules; the host can change them before Start, and everyone sees the change.
+- Balanced dice deal rolls from a shuffled deck of all 36 combinations, reshuffled when 5 remain; the deck never leaves the server.
+- Friendly robber: the robber can't block a player with 2 points or fewer; the board outlines only allowed hexes.
+
+### Changed
+- The lobby's "Victory points" row is now "Points to win" and shows the table's real target; the Status tab's target follows it.
+
 ## [1.1.0] - 2026-12-02
 
 Phase 2: official rules. Phone checklist: [docs/verification/2026-12-phase-2.md](https://github.com/piyushd1/clubcatan/blob/main/docs/verification/2026-12-phase-2.md).
