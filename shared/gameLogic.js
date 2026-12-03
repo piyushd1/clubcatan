@@ -1163,7 +1163,9 @@ export function shuffleBoard(game) {
 
 /** 
  * Roll dice at the start of a turn
- * - Rolling 7 triggers discard phase (if anyone has >7 cards) then robber movement
+ * - Rolling 7 triggers discard phase (anyone over the discard limit, 7 by
+ *   default) then robber movement; in robber-free opening rounds a 7 does
+ *   neither
  * - Other numbers distribute resources to players with adjacent buildings
  */
 export function rollDice(game, playerId) {
@@ -1190,12 +1192,20 @@ export function rollDice(game, playerId) {
   game.diceRoll = { die1, die2, total };
   game.hasRolledThisTurn = true;
   
+  const rules = settingsOf(game);
+  if (total === 7 && rules.robberFreeRounds > 0 &&
+      Number.isInteger(game.turnNumber) && game.turnNumber <= rules.robberFreeRounds * game.players.length) {
+    // House rule: in the opening rounds a 7 pays nothing and the robber rests.
+    game.turnPhase = 'main';
+    return { success: true, roll: game.diceRoll, resourceGains: null, robberRested: true };
+  }
+  
   if (total === 7) {
-    // Check if any player has more than 7 cards
+    // Anyone holding more than the discard limit (7 official, 9 house rule) discards half
     const playersToDiscard = [];
     game.players.forEach((p, idx) => {
       const totalCards = Object.values(p.resources).reduce((a, b) => a + b, 0);
-      if (totalCards > 7) {
+      if (totalCards > rules.discardLimit) {
         playersToDiscard.push({
           playerIndex: idx,
           cardsToDiscard: Math.floor(totalCards / 2)
@@ -1288,7 +1298,7 @@ function distributeResources(game, roll) {
 
 /** 
  * Discard cards when a 7 is rolled
- * Players with more than 7 cards must discard half (rounded down)
+ * Players over the discard limit (7 official) must discard half (rounded down)
  */
 export function discardCards(game, playerId, resources) {
   const inactive = assertActive(game);
@@ -2236,6 +2246,7 @@ export function endTurn(game, playerId) {
   game.currentPlayerIndex = (game.currentPlayerIndex + 1) % game.players.length;
   game.turnPhase = 'roll';
   game.diceRoll = null;
+  if (Number.isInteger(game.turnNumber)) game.turnNumber++;
   // Points they gained during others' turns count now (F07).
   checkWinner(game);
   
@@ -2271,6 +2282,7 @@ export function endSpecialBuild(game, playerId) {
     game.specialBuildIndex = 0;
     game.currentPlayerIndex = (currentTurnPlayer + 1) % game.players.length;
     game.turnPhase = 'roll';
+    if (Number.isInteger(game.turnNumber)) game.turnNumber++;
     game.diceRoll = null;
     game.hasRolledThisTurn = false;
     // Cards bought in Special Building slots are playable on the buyers'
@@ -2359,6 +2371,7 @@ function advanceSetupInternal(game) {
       // Setup complete
       game.phase = 'playing';
       game.turnPhase = 'roll';
+      game.turnNumber = 1; // main-game turns, for the robber-free opening rounds
     }
   }
   

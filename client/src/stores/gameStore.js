@@ -71,6 +71,10 @@ export const useGameStore = create((set, get) => ({
       if (text) get().pushNotification(text);
       return;
     }
+    if (msg.type === 'robberRested') {
+      get().pushNotification('A 7 in the opening rounds: no discards and the robber stays put.');
+      return;
+    }
     if (msg.type === 'bankShortage') {
       const text = bankShortageMessage(msg);
       if (text) get().pushNotification(text);

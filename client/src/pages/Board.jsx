@@ -412,6 +412,7 @@ export function Board({ roomCode, playerId, client, onLeave, spectator = false, 
           locked={locked}
           busy={inFlight}
           onReset={resetPending}
+          discardLimit={game?.settings?.discardLimit ?? 7}
         />
       </section>
 
@@ -557,6 +558,7 @@ function TurnCard({
   onReset,
   locked = false,
   busy = false,
+  discardLimit = 7,
 }) {
   const phaseLabel =
     phase === 'setup' ? 'Preparing for Settlement' :
@@ -587,7 +589,7 @@ function TurnCard({
     else if (pendingSetup?.edge) status = 'Tap a vertex for your settlement';
     else status = 'Tap a vertex and an edge — then Confirm';
   }
-  else if (turnPhase === 'discard') status = 'Rolled a 7 — everyone with >7 cards must discard';
+  else if (turnPhase === 'discard') status = `Rolled a 7 — everyone with more than ${discardLimit} cards must discard`;
   else if (turnPhase === 'robber') status = 'Move the robber: tap a hex';
   else if (pendingBuild) {
     const label = pendingBuild.kind === 'road' ? 'road' : pendingBuild.kind === 'city' ? 'city' : 'settlement';

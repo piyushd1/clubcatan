@@ -477,6 +477,10 @@ const HANDLERS = {
           });
         }
       }
+      if (result.robberRested) {
+        // House rule: a 7 in the opening rounds doesn't move the robber.
+        this.broadcast({ type: 'robberRested', playerId });
+      }
       if (result.shortages?.length) {
         // The bank couldn't pay everyone (F12); say so instead of leaving
         // players wondering why a roll paid nothing.

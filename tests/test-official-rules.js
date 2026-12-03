@@ -386,6 +386,55 @@ function testPointsToWin() {
 }
 
 // ---------------------------------------------------------------------------
+// Discard limit and robber-free opening rounds
+// ---------------------------------------------------------------------------
+function testDiscardAndRestingRobber() {
+  section('SETTING — DISCARD LIMIT AND ROBBER-FREE OPENING');
+  const sevenWith = (settings, hand, turnNumber) => {
+    const game = mainGame();
+    game.settings = { ...GameLogic.DEFAULT_SETTINGS, ...settings };
+    if (turnNumber !== undefined) game.turnNumber = turnNumber;
+    game.players[1].resources = { brick: hand, lumber: 0, wool: 0, grain: 0, ore: 0 };
+    const r = rollUntil(game, 7);
+    return { game, r };
+  };
+  {
+    const { game } = sevenWith({}, 8);
+    assert(game.turnPhase === 'discard' && game.discardingPlayers[0]?.cardsToDiscard === 4, 'official: 8 cards on a 7 discards 4');
+  }
+  {
+    const { game } = sevenWith({ discardLimit: 9 }, 8);
+    assert(game.turnPhase === 'robber' && game.discardingPlayers.length === 0, 'limit 9: 8 cards are safe');
+  }
+  {
+    const { game } = sevenWith({ discardLimit: 9 }, 10);
+    assert(game.turnPhase === 'discard' && game.discardingPlayers[0]?.cardsToDiscard === 5, 'limit 9: 10 cards discards 5');
+  }
+  {
+    const { game, r } = sevenWith({ robberFreeRounds: 2 }, 10, 1);
+    assert(r.robberRested && game.turnPhase === 'main' && game.discardingPlayers.length === 0, 'opening round: a 7 has no discard and no robber');
+  }
+  {
+    const players = 3; // mainGame() seats three
+    const { game, r } = sevenWith({ robberFreeRounds: 2 }, 10, 2 * players);
+    assert(r.robberRested, 'the last turn of round 2 still rests the robber');
+    const later = sevenWith({ robberFreeRounds: 2 }, 10, 2 * players + 1);
+    assert(!later.r.robberRested && later.game.turnPhase === 'discard', 'round 3: a 7 works normally again');
+    void game;
+  }
+  {
+    const { r } = sevenWith({ robberFreeRounds: 2 }, 0, undefined);
+    assert(!r.robberRested, 'a game with no turn count (saved before this) is unaffected');
+  }
+  {
+    const game = mainGame();
+    game.turnNumber = 1;
+    GameLogic.endTurn(game, game.players[0].id);
+    assert(game.turnNumber === 2, 'End Turn counts turns');
+  }
+}
+
+// ---------------------------------------------------------------------------
 // Run
 // ---------------------------------------------------------------------------
 try {
@@ -398,6 +447,7 @@ try {
   testDevCardDetails();
   testSettingsModel();
   testPointsToWin();
+  testDiscardAndRestingRobber();
 } catch (err) {
   console.log(`${C.red}\nTest error: ${err.stack}${C.reset}`);
   failed++;
